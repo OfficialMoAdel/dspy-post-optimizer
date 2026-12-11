@@ -1,0 +1,651 @@
+"""
+Hill-Climbing optimizers (Single Tweet & Surgical Thread) for v7:
+- Accurate token tracking via LM GLOBAL_HISTORY delta (catches Refine, Parallel, and cache hits)
+- Live stage status callbacks (`on_status`) + token-by-token streaming (`on_stream_chunk`)
+- Configurable DSPy 3.5 Adapter per context
+- Optional Parallel Multi-Angle Opening (dspy.Parallel + dspy.MultiChainComparison)
+"""
+
+from collections import defaultdict
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
+import dspy
+from constants import (
+    DEFAULT_THREAD_LENGTH,
+    GENERATOR_BASE_TEMPERATURE,
+    GENERATOR_MAX_TEMPERATURE,
+    GENERATOR_TEMP_STEP,
+    MAX_FAILED_ATTEMPTS_CONTEXT,
+    TWEET_MAX_LENGTH,
+)
+from dspy_modules import (
+    ParallelAngleExplorerModule,
+    SurgicalTweetRefinerModule,
+    ThreadDrafterModule,
+    ThreadEvaluatorModule,
+    ThreadOutlineModule,
+    TweetEvaluatorModule,
+    TweetGeneratorModule,
+)
+from helpers import (
+    collect_lm_history_usage,
+    extract_weakest_critique,
+    format_evaluation_for_generator,
+    format_failed_attempts,
+    format_thread_for_prompt,
+    is_valid_tweet,
+    normalize_categories,
+    snapshot_lm_history,
+    thread_tweet_max_length,
+)
+from models import (
+    CategoryConfig,
+    EvaluationResult,
+    FailedAttempt,
+    OptimizationStepResult,
+    ThreadBeat,
+    TokenUsage,
+)
+
+
+class HillClimbingOptimizer:
+    """Hill-climbing optimizer for single tweets with live streaming & accurate token tracking."""
+
+    def __init__(
+        self,
+        generator: TweetGeneratorModule,
+        evaluator: TweetEvaluatorModule,
+        categories: Sequence[Union[CategoryConfig, str]],
+        generator_lm: dspy.LM,
+        evaluator_lm: dspy.LM,
+        adapter: Optional[Any] = None,
+        angle_explorer: Optional[ParallelAngleExplorerModule] = None,
+        max_iterations: int = 10,
+        patience: int = 5,
+        style_examples: Optional[List[str]] = None,
+        run_seed: int = 0,
+        enable_streaming: bool = True,
+        on_status: Optional[Callable[[str], None]] = None,
+        on_stream_chunk: Optional[Callable[[str], None]] = None,
+    ):
+        self.generator = generator
+        self.evaluator = evaluator
+        self.categories = normalize_categories(categories)
+        self.generator_lm = generator_lm
+        self.evaluator_lm = evaluator_lm
+        self.adapter = adapter
+        self.angle_explorer = angle_explorer
+        self.max_iterations = max_iterations
+        self.patience = patience
+        self.style_examples = style_examples or []
+        self.run_seed = run_seed
+        self.enable_streaming = enable_streaming
+        self.on_status = on_status
+        self.on_stream_chunk = on_stream_chunk
+
+    def _emit_status(self, message: str) -> None:
+        if self.on_status is not None:
+            self.on_status(message)
+
+    def _ctx(self, lm: dspy.LM):
+        if self.adapter is not None:
+            return dspy.context(lm=lm, adapter=self.adapter, track_usage=True)
+        return dspy.context(lm=lm, track_usage=True)
+
+    def _get_step_generator_lm(self, iteration: int, patience_counter: int) -> Tuple[dspy.LM, float]:
+        temp = min(
+            GENERATOR_MAX_TEMPERATURE,
+            round(GENERATOR_BASE_TEMPERATURE + patience_counter * GENERATOR_TEMP_STEP, 2),
+        )
+        rollout_id = self.run_seed * 1000 + iteration
+        return self.generator_lm.copy(temperature=temp, rollout_id=rollout_id), temp
+
+    def _evaluate(
+        self,
+        tweet_text: str,
+        original_text: str,
+        current_best_tweet: str,
+    ) -> Tuple[EvaluationResult, TokenUsage]:
+        snap = snapshot_lm_history(self.evaluator_lm)
+        with self._ctx(self.evaluator_lm):
+            res = self.evaluator(
+                tweet_text=tweet_text,
+                categories=self.categories,
+                original_text=original_text,
+                current_best_tweet=current_best_tweet,
+            )
+        usage = collect_lm_history_usage(snap, self.evaluator_lm, fallback_usage=self.evaluator.last_usage)
+        return res, usage
+
+    def optimize(self, initial_text: str) -> Iterator[OptimizationStepResult]:
+        """Run iterative hill-climbing optimization for a single tweet."""
+        initial_text = initial_text.strip()
+        failed_attempts: List[FailedAttempt] = []
+        patience_counter = 0
+
+        # Step 0: Evaluate user's original draft as baseline if it's already a valid tweet
+        if is_valid_tweet(initial_text):
+            self._emit_status("📌 Scoring your original draft as Baseline...")
+            baseline_score, eval_usage = self._evaluate(
+                tweet_text=initial_text,
+                original_text=initial_text,
+                current_best_tweet="",
+            )
+            best_tweet = initial_text
+            best_score = baseline_score
+
+            yield OptimizationStepResult(
+                iteration=0,
+                best_content=best_tweet,
+                candidate_content=best_tweet,
+                evaluation=best_score,
+                is_improvement=True,
+                is_baseline=True,
+                patience_counter=0,
+                temperature_used=0.0,
+                step_usage=eval_usage,
+                generator_inputs={},
+                evaluator_inputs={
+                    "original_text": initial_text,
+                    "current_best_tweet": "",
+                    "tweet_text": initial_text,
+                },
+            )
+            start_iteration = 1
+        else:
+            step_lm, temp_used = self._get_step_generator_lm(iteration=0, patience_counter=0)
+            parallel_cands: List[Dict[str, str]] = []
+            snap = snapshot_lm_history(step_lm)
+
+            with self._ctx(step_lm):
+                if self.angle_explorer is not None:
+                    self._emit_status("⚡ Exploring 3 creative angles in parallel (MultiChainComparison)...")
+                    first_tweet, parallel_cands = self.angle_explorer(
+                        input_text=initial_text,
+                        categories=self.categories,
+                        style_examples=self.style_examples,
+                        max_chars=TWEET_MAX_LENGTH,
+                    )
+                    fb_usage = self.angle_explorer.last_usage
+                else:
+                    self._emit_status("✍️ Drafting initial tweet...")
+                    first_tweet = self.generator(
+                        input_text=initial_text,
+                        categories=self.categories,
+                        current_tweet="",
+                        previous_evaluation=None,
+                        failed_attempts=[],
+                        style_examples=self.style_examples,
+                        on_stream_chunk=self.on_stream_chunk,
+                        enable_streaming=self.enable_streaming,
+                    )
+                    fb_usage = self.generator.last_usage
+
+            gen_usage = collect_lm_history_usage(snap, step_lm, fallback_usage=fb_usage)
+            self._emit_status("🧪 Evaluating initial draft...")
+            first_score, eval_usage = self._evaluate(
+                tweet_text=first_tweet,
+                original_text=initial_text,
+                current_best_tweet="",
+            )
+            best_tweet = first_tweet
+            best_score = first_score
+
+            yield OptimizationStepResult(
+                iteration=1,
+                best_content=best_tweet,
+                candidate_content=best_tweet,
+                evaluation=best_score,
+                is_improvement=True,
+                is_baseline=False,
+                patience_counter=0,
+                temperature_used=temp_used,
+                step_usage=gen_usage + eval_usage,
+                parallel_candidates=parallel_cands,
+                generator_inputs={
+                    "input_text": initial_text,
+                    "mode": "parallel_multi_angle" if parallel_cands else "standard",
+                },
+                evaluator_inputs={
+                    "original_text": initial_text,
+                    "current_best_tweet": "",
+                    "tweet_text": first_tweet,
+                },
+            )
+            start_iteration = 2
+
+        # Main Hill-Climbing Loop
+        for iteration in range(start_iteration, self.max_iterations + 1):
+            recent_failures = failed_attempts[-MAX_FAILED_ATTEMPTS_CONTEXT:]
+            step_lm, temp_used = self._get_step_generator_lm(iteration, patience_counter)
+            parallel_cands = []
+            gen_usage = TokenUsage()
+
+            use_parallel_now = self.angle_explorer is not None and iteration == 1
+
+            generator_inputs = {
+                "input_text": initial_text,
+                "current_tweet": best_tweet,
+                "previous_evaluation": format_evaluation_for_generator(best_score),
+                "failed_attempts": format_failed_attempts(recent_failures),
+                "strategy": "parallel_3_angles + MultiChainComparison" if use_parallel_now else "hill_climbing_refine",
+            }
+
+            try:
+                snap = snapshot_lm_history(step_lm)
+                with self._ctx(step_lm):
+                    if use_parallel_now and self.angle_explorer is not None:
+                        self._emit_status(f"⚡ Iteration {iteration}/{self.max_iterations} — Exploring 3 angles in parallel...")
+                        candidate_tweet, parallel_cands = self.angle_explorer(
+                            input_text=initial_text,
+                            categories=self.categories,
+                            style_examples=self.style_examples,
+                            max_chars=TWEET_MAX_LENGTH,
+                        )
+                        fb_usage = self.angle_explorer.last_usage
+                    else:
+                        self._emit_status(
+                            f"✍️ Iteration {iteration}/{self.max_iterations} — Generating candidate (temp={temp_used:.1f})..."
+                        )
+                        candidate_tweet = self.generator(
+                            input_text=initial_text,
+                            categories=self.categories,
+                            current_tweet=best_tweet,
+                            previous_evaluation=best_score,
+                            failed_attempts=recent_failures,
+                            style_examples=self.style_examples,
+                            on_stream_chunk=self.on_stream_chunk,
+                            enable_streaming=self.enable_streaming,
+                        )
+                        fb_usage = self.generator.last_usage
+
+                gen_usage = collect_lm_history_usage(snap, step_lm, fallback_usage=fb_usage)
+
+                evaluator_inputs = {
+                    "original_text": initial_text,
+                    "current_best_tweet": best_tweet,
+                    "tweet_text": candidate_tweet,
+                }
+                self._emit_status(f"🧪 Iteration {iteration}/{self.max_iterations} — Evaluating candidate...")
+                candidate_score, eval_usage = self._evaluate(
+                    tweet_text=candidate_tweet,
+                    original_text=initial_text,
+                    current_best_tweet=best_tweet,
+                )
+
+                is_improvement = candidate_score > best_score
+
+                if is_improvement:
+                    best_tweet = candidate_tweet
+                    best_score = candidate_score
+                    patience_counter = 0
+                else:
+                    patience_counter += 1
+                    failed_attempts.append(
+                        FailedAttempt(
+                            iteration=iteration,
+                            content_preview=candidate_tweet,
+                            score=candidate_score.weighted_score(),
+                            key_critique=extract_weakest_critique(candidate_score),
+                        )
+                    )
+
+                yield OptimizationStepResult(
+                    iteration=iteration,
+                    best_content=best_tweet,
+                    candidate_content=candidate_tweet,
+                    evaluation=candidate_score,
+                    is_improvement=is_improvement,
+                    patience_counter=patience_counter,
+                    temperature_used=temp_used,
+                    step_usage=gen_usage + eval_usage,
+                    parallel_candidates=parallel_cands,
+                    generator_inputs=generator_inputs,
+                    evaluator_inputs=evaluator_inputs,
+                )
+
+            except Exception as e:
+                patience_counter += 1
+                failed_attempts.append(
+                    FailedAttempt(
+                        iteration=iteration,
+                        content_preview="(generation/evaluation error)",
+                        score=0.0,
+                        key_critique=str(e),
+                    )
+                )
+                yield OptimizationStepResult(
+                    iteration=iteration,
+                    best_content=best_tweet,
+                    candidate_content="",
+                    evaluation=best_score,
+                    is_improvement=False,
+                    patience_counter=patience_counter,
+                    temperature_used=temp_used,
+                    step_usage=gen_usage,
+                    parallel_candidates=parallel_cands,
+                    generator_inputs=generator_inputs,
+                    evaluator_inputs={},
+                )
+
+            if patience_counter >= self.patience:
+                break
+
+
+class SurgicalThreadOptimizer:
+    """Surgical Hill-Climbing optimizer for X Threads with live streaming & accurate token tracking."""
+
+    MAX_CONSECUTIVE_FAILS_PER_TWEET = 2
+
+    def __init__(
+        self,
+        outliner: ThreadOutlineModule,
+        drafter: ThreadDrafterModule,
+        refiner: SurgicalTweetRefinerModule,
+        evaluator: ThreadEvaluatorModule,
+        categories: Sequence[Union[CategoryConfig, str]],
+        generator_lm: dspy.LM,
+        evaluator_lm: dspy.LM,
+        adapter: Optional[Any] = None,
+        angle_explorer: Optional[ParallelAngleExplorerModule] = None,
+        target_length: int = DEFAULT_THREAD_LENGTH,
+        max_iterations: int = 10,
+        patience: int = 5,
+        style_examples: Optional[List[str]] = None,
+        run_seed: int = 0,
+        reserve_numbering: bool = True,
+        enable_streaming: bool = True,
+        on_status: Optional[Callable[[str], None]] = None,
+        on_stream_chunk: Optional[Callable[[str], None]] = None,
+    ):
+        self.outliner = outliner
+        self.drafter = drafter
+        self.refiner = refiner
+        self.evaluator = evaluator
+        self.categories = normalize_categories(categories)
+        self.generator_lm = generator_lm
+        self.evaluator_lm = evaluator_lm
+        self.adapter = adapter
+        self.angle_explorer = angle_explorer
+        self.target_length = target_length
+        self.max_iterations = max_iterations
+        self.patience = patience
+        self.style_examples = style_examples or []
+        self.run_seed = run_seed
+        self.max_chars = thread_tweet_max_length(reserve_numbering)
+        self.enable_streaming = enable_streaming
+        self.on_status = on_status
+        self.on_stream_chunk = on_stream_chunk
+
+    def _emit_status(self, message: str) -> None:
+        if self.on_status is not None:
+            self.on_status(message)
+
+    def _ctx(self, lm: dspy.LM):
+        if self.adapter is not None:
+            return dspy.context(lm=lm, adapter=self.adapter, track_usage=True)
+        return dspy.context(lm=lm, track_usage=True)
+
+    def _get_step_generator_lm(self, iteration: int, patience_counter: int) -> Tuple[dspy.LM, float]:
+        temp = min(
+            GENERATOR_MAX_TEMPERATURE,
+            round(GENERATOR_BASE_TEMPERATURE + patience_counter * GENERATOR_TEMP_STEP, 2),
+        )
+        rollout_id = self.run_seed * 1000 + iteration
+        return self.generator_lm.copy(temperature=temp, rollout_id=rollout_id), temp
+
+    def _evaluate(
+        self,
+        candidate_thread: List[str],
+        original_text: str,
+        current_best_thread: Optional[List[str]] = None,
+    ) -> Tuple[EvaluationResult, TokenUsage]:
+        snap = snapshot_lm_history(self.evaluator_lm)
+        with self._ctx(self.evaluator_lm):
+            res = self.evaluator(
+                candidate_thread=candidate_thread,
+                categories=self.categories,
+                original_text=original_text,
+                current_best_thread=current_best_thread,
+            )
+        usage = collect_lm_history_usage(snap, self.evaluator_lm, fallback_usage=self.evaluator.last_usage)
+        return res, usage
+
+    def _select_target_index(
+        self,
+        suggested_idx: int,
+        tweet_count: int,
+        consecutive_fails: Dict[int, int],
+    ) -> int:
+        if consecutive_fails[suggested_idx] < self.MAX_CONSECUTIVE_FAILS_PER_TWEET:
+            return suggested_idx
+        for offset in range(1, tweet_count):
+            alt = (suggested_idx + offset) % tweet_count
+            if consecutive_fails[alt] < self.MAX_CONSECUTIVE_FAILS_PER_TWEET:
+                return alt
+        consecutive_fails.clear()
+        return suggested_idx
+
+    def optimize(self, initial_text: str) -> Iterator[OptimizationStepResult]:
+        """Yield OptimizationStepResult for initial draft (step 0) and each surgical refinement."""
+        initial_text = initial_text.strip()
+        patience_counter = 0
+        failed_by_index: Dict[int, List[FailedAttempt]] = defaultdict(list)
+        consecutive_fails: Dict[int, int] = defaultdict(int)
+
+        step_lm, temp_used = self._get_step_generator_lm(iteration=0, patience_counter=0)
+        parallel_cands: List[Dict[str, str]] = []
+        snap0 = snapshot_lm_history(step_lm)
+
+        with self._ctx(step_lm):
+            self._emit_status(f"📋 Planning {self.target_length}-tweet Beat Sheet...")
+            beats: List[ThreadBeat] = self.outliner(
+                input_text=initial_text,
+                target_length=self.target_length,
+                categories=self.categories,
+                style_examples=self.style_examples,
+            )
+
+            self._emit_status(f"✍️ Drafting initial {len(beats)}-tweet thread...")
+            best_thread: List[str] = self.drafter(
+                input_text=initial_text,
+                beats=beats,
+                max_chars=self.max_chars,
+                style_examples=self.style_examples,
+            )
+
+            if self.angle_explorer is not None and best_thread:
+                try:
+                    self._emit_status("⚡ Strengthening Hook (Tweet #1) with 3 parallel angles...")
+                    hook_context = (
+                        f"Original topic:\n{initial_text}\n\n"
+                        f"Hook goal: {beats[0].key_point}\n"
+                        f"Must lead smoothly into Tweet 2: {best_thread[1] if len(best_thread) > 1 else ''}"
+                    )
+                    strong_hook, parallel_cands = self.angle_explorer(
+                        input_text=hook_context,
+                        categories=self.categories,
+                        style_examples=self.style_examples,
+                        max_chars=self.max_chars,
+                    )
+                    if strong_hook:
+                        best_thread[0] = strong_hook
+                except Exception:
+                    pass
+
+        step0_gen_usage = collect_lm_history_usage(snap0, step_lm)
+
+        while len(beats) < len(best_thread):
+            idx = len(beats)
+            beats.append(
+                ThreadBeat(
+                    index=idx,
+                    role="payoff" if idx == len(best_thread) - 1 else "body",
+                    key_point="Support and conclude the thread smoothly.",
+                    transition_goal="Maintain flow with adjacent tweets.",
+                )
+            )
+
+        self._emit_status("🧪 Evaluating initial thread & pinpointing weakest tweet...")
+        best_score, eval_usage = self._evaluate(
+            candidate_thread=best_thread,
+            original_text=initial_text,
+            current_best_thread=None,
+        )
+
+        yield OptimizationStepResult(
+            iteration=0,
+            best_content=list(best_thread),
+            candidate_content=list(best_thread),
+            evaluation=best_score,
+            is_improvement=True,
+            is_baseline=True,
+            patience_counter=0,
+            temperature_used=temp_used,
+            target_tweet_index=None,
+            step_usage=step0_gen_usage + eval_usage,
+            parallel_candidates=parallel_cands,
+            generator_inputs={
+                "input_text": initial_text,
+                "beats": [b.model_dump() for b in beats[: len(best_thread)]],
+            },
+            evaluator_inputs={
+                "original_text": initial_text,
+                "current_best_thread": "",
+                "candidate_thread": format_thread_for_prompt(best_thread),
+            },
+        )
+
+        for iteration in range(1, self.max_iterations + 1):
+            suggested_idx = best_score.weakest_tweet_index or 0
+            target_idx = self._select_target_index(suggested_idx, len(best_thread), consecutive_fails)
+
+            prev_tweet = (
+                best_thread[target_idx - 1]
+                if target_idx > 0
+                else "(START OF THREAD - THIS TWEET IS THE HOOK)"
+            )
+            target_tweet = best_thread[target_idx]
+            next_tweet = (
+                best_thread[target_idx + 1]
+                if target_idx < len(best_thread) - 1
+                else "(END OF THREAD - THIS TWEET IS THE PAYOFF)"
+            )
+
+            critique = (
+                best_score.weakest_tweet_critique
+                if target_idx == suggested_idx and best_score.weakest_tweet_critique
+                else f"{extract_weakest_critique(best_score)}. Tighten punchiness and flow with neighboring tweets."
+            )
+            recent_failures = failed_by_index[target_idx][-MAX_FAILED_ATTEMPTS_CONTEXT:]
+            step_lm, temp_used = self._get_step_generator_lm(iteration, patience_counter)
+
+            generator_inputs = {
+                "target_tweet_index": target_idx,
+                "beat": beats[target_idx].model_dump(),
+                "prev_tweet": prev_tweet,
+                "target_tweet": target_tweet,
+                "next_tweet": next_tweet,
+                "critique": critique,
+                "failed_attempts": format_failed_attempts(recent_failures),
+            }
+
+            ref_usage = TokenUsage()
+            try:
+                snap = snapshot_lm_history(step_lm)
+                self._emit_status(
+                    f"🔧 Iteration {iteration}/{self.max_iterations} — Surgically refining Tweet #{target_idx + 1}..."
+                )
+                with self._ctx(step_lm):
+                    refined_tweet = self.refiner(
+                        original_text=initial_text,
+                        beat=beats[target_idx],
+                        prev_tweet=prev_tweet,
+                        target_tweet=target_tweet,
+                        next_tweet=next_tweet,
+                        critique=critique,
+                        failed_attempts=recent_failures,
+                        style_examples=self.style_examples,
+                        max_chars=self.max_chars,
+                        on_stream_chunk=self.on_stream_chunk,
+                        enable_streaming=self.enable_streaming,
+                    )
+                ref_usage = collect_lm_history_usage(snap, step_lm, fallback_usage=self.refiner.last_usage)
+
+                candidate_thread = list(best_thread)
+                candidate_thread[target_idx] = refined_tweet
+
+                evaluator_inputs = {
+                    "original_text": initial_text,
+                    "current_best_thread": format_thread_for_prompt(best_thread),
+                    "candidate_thread": format_thread_for_prompt(candidate_thread),
+                }
+
+                self._emit_status(
+                    f"🧪 Iteration {iteration}/{self.max_iterations} — Evaluating updated thread..."
+                )
+                candidate_score, eval_usage = self._evaluate(
+                    candidate_thread=candidate_thread,
+                    original_text=initial_text,
+                    current_best_thread=best_thread,
+                )
+
+                is_improvement = candidate_score > best_score
+
+                if is_improvement:
+                    best_thread = candidate_thread
+                    best_score = candidate_score
+                    patience_counter = 0
+                    consecutive_fails[target_idx] = 0
+                else:
+                    patience_counter += 1
+                    consecutive_fails[target_idx] += 1
+                    failed_by_index[target_idx].append(
+                        FailedAttempt(
+                            iteration=iteration,
+                            content_preview=refined_tweet,
+                            score=candidate_score.weighted_score(),
+                            key_critique=extract_weakest_critique(candidate_score),
+                        )
+                    )
+
+                yield OptimizationStepResult(
+                    iteration=iteration,
+                    best_content=list(best_thread),
+                    candidate_content=list(candidate_thread),
+                    evaluation=candidate_score,
+                    is_improvement=is_improvement,
+                    patience_counter=patience_counter,
+                    temperature_used=temp_used,
+                    target_tweet_index=target_idx,
+                    step_usage=ref_usage + eval_usage,
+                    generator_inputs=generator_inputs,
+                    evaluator_inputs=evaluator_inputs,
+                )
+
+            except Exception as e:
+                patience_counter += 1
+                consecutive_fails[target_idx] += 1
+                failed_by_index[target_idx].append(
+                    FailedAttempt(
+                        iteration=iteration,
+                        content_preview="(refinement/evaluation error)",
+                        score=0.0,
+                        key_critique=str(e),
+                    )
+                )
+                yield OptimizationStepResult(
+                    iteration=iteration,
+                    best_content=list(best_thread),
+                    candidate_content=list(best_thread),
+                    evaluation=best_score,
+                    is_improvement=False,
+                    patience_counter=patience_counter,
+                    temperature_used=temp_used,
+                    target_tweet_index=target_idx,
+                    step_usage=ref_usage,
+                    generator_inputs=generator_inputs,
+                    evaluator_inputs={},
+                )
+
+            if patience_counter >= self.patience:
+                break
