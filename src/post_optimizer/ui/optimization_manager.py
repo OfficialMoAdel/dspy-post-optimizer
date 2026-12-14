@@ -1,29 +1,38 @@
 """
-Optimization loop manager bridging HillClimbingOptimizer / SurgicalThreadOptimizer with Streamlit UI.
+Optimization loop manager bridging HillClimbingOptimizer / SurgicalThreadOptimizer with Streamlit UI (v8).
 Handles live token streaming, stage status updates, accurate LM history token counts, and persistence.
 """
 
-from datetime import datetime
 import time
+from datetime import datetime
 from typing import Any, Union
+
 import streamlit as st
-from constants import ITERATION_SLEEP_TIME
-from hill_climbing import HillClimbingOptimizer, SurgicalThreadOptimizer
-from models import OptimizationRecord, OptimizationStepResult, TokenUsage
-from session_state_manager import SessionStateManager
-from utils import add_optimization_record, save_optimization_history
+
+from post_optimizer.constants import ITERATION_SLEEP_TIME
+from post_optimizer.core.hill_climbing import HillClimbingOptimizer, SurgicalThreadOptimizer
+from post_optimizer.models import (
+    OptimizationRecord,
+    OptimizationStepResult,
+    PlatformProfile,
+    TokenUsage,
+)
+from post_optimizer.ui.session_state_manager import SessionStateManager
+from post_optimizer.utils import add_optimization_record, save_optimization_history
 
 
 class OptimizationManager:
     """Manages optimization loop execution, live streaming/progress updates, and persistence."""
 
-    def __init__(self, optimizer: Union[HillClimbingOptimizer, SurgicalThreadOptimizer]):
+    def __init__(
+        self, optimizer: Union[HillClimbingOptimizer, SurgicalThreadOptimizer]
+    ):
         self.optimizer = optimizer
 
     def run_optimization(
         self,
         input_text: str,
-        mode: str,
+        platform: PlatformProfile,
         iterations: int,
         patience: int,
         progress_placeholder: Any,
@@ -36,13 +45,13 @@ class OptimizationManager:
         early_stop = False
         stopped_by_user = False
 
-        # Wire live stage status & token-by-token streaming callbacks into the optimizer
         self.optimizer.on_status = lambda msg: status_placeholder.markdown(msg)
 
         if live_preview_placeholder is not None:
+
             def _stream_cb(partial_text: str) -> None:
                 with live_preview_placeholder.container():
-                    st.caption("📡 Streaming live candidate...")
+                    st.caption(f"📡 Streaming live {platform.item_label.lower()}...")
                     st.info(partial_text + "▌")
 
             self.optimizer.on_stream_chunk = _stream_cb
@@ -74,18 +83,25 @@ class OptimizationManager:
             if "stats_placeholders" in st.session_state:
                 placeholders = st.session_state.stats_placeholders
                 placeholders["iteration"].write(f"**Iteration:** {step.iteration}")
-                placeholders["score"].write(f"**Best Weighted Score:** {st.session_state.best_score:.2f}")
+                placeholders["score"].write(
+                    f"**Best Weighted Score:** {st.session_state.best_score:.2f}"
+                )
                 placeholders["no_improvement"].write(
                     f"**No Improvement:** {step.patience_counter}/{patience}"
                 )
-                placeholders["temp"].write(f"**Generator Temp:** {step.temperature_used:.1f}")
-                placeholders["tokens"].write(f"**Tokens Used:** {cumulative_usage.formatted_summary()}")
+                placeholders["temp"].write(
+                    f"**Generator Temp:** {step.temperature_used:.1f}"
+                )
+                placeholders["tokens"].write(
+                    f"**Tokens Used:** {cumulative_usage.formatted_summary()}"
+                )
 
             if step.patience_counter >= patience:
                 early_stop = True
 
             self._update_progress_display(
                 step=step,
+                platform=platform,
                 iterations=iterations,
                 patience=patience,
                 early_stop=early_stop,
@@ -95,33 +111,42 @@ class OptimizationManager:
 
             if live_preview_placeholder is not None:
                 with live_preview_placeholder.container():
-                    if mode == "thread" and isinstance(step.best_content, list):
+                    if platform.kind == "multi" and isinstance(step.best_content, list):
                         idx_info = (
-                            f" (refined tweet #{step.target_tweet_index + 1})"
+                            f" (refined {platform.item_label.lower()} #{step.target_tweet_index + 1})"
                             if step.target_tweet_index is not None
-                            else (" (initial draft + parallel hook)" if step.parallel_candidates else " (initial draft)")
+                            else (
+                                " (initial draft + parallel hook)"
+                                if step.parallel_candidates
+                                else " (initial draft)"
+                            )
                         )
-                        st.caption(f"Live Best Thread{idx_info}:")
+                        st.caption(f"Live Best {platform.short_label}{idx_info}:")
                         for i, t in enumerate(step.best_content):
-                            st.markdown(f"**{i + 1}/{len(step.best_content)}** {t}")
+                            st.markdown(
+                                f"**{platform.item_label} {i + 1}/{len(step.best_content)}** {t}"
+                            )
                     elif isinstance(step.best_content, str):
-                        st.caption("Live Best Tweet:")
+                        st.caption(f"Live Best {platform.item_label}:")
                         st.info(step.best_content)
 
             time.sleep(ITERATION_SLEEP_TIME)
 
-            if st.session_state.get("stop_requested") or not st.session_state.get("optimization_running"):
+            if st.session_state.get("stop_requested") or not st.session_state.get(
+                "optimization_running"
+            ):
                 stopped_by_user = True
                 break
 
         final_usage: TokenUsage = st.session_state.run_token_usage
         if st.session_state.best_content and st.session_state.scores_history:
-            active_cats = (
-                st.session_state.thread_categories if mode == "thread" else st.session_state.categories
+            active_cats = st.session_state.platform_categories.get(
+                platform.id, platform.default_categories
             )
             record = OptimizationRecord(
                 timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                mode="thread" if mode == "thread" else "single",
+                mode="thread" if platform.kind == "multi" else "single",
+                platform_id=platform.id,
                 input_text=input_text,
                 best_output=st.session_state.best_content,
                 best_score=round(st.session_state.best_score, 2),
@@ -138,10 +163,14 @@ class OptimizationManager:
             )
             save_optimization_history(st.session_state.optimization_history)
 
-        reason = "Stopped by user" if stopped_by_user else ("Early stop (patience reached)" if early_stop else "Complete")
+        reason = (
+            "Stopped by user"
+            if stopped_by_user
+            else ("Early stop (patience reached)" if early_stop else "Complete")
+        )
         voice_tag = " | 🧠 GEPA Voice" if used_compiled_voice else ""
         st.session_state.completion_message = (
-            f"✓ **Optimization {reason}**{voice_tag} | "
+            f"✓ **{platform.short_label} Optimization {reason}**{voice_tag} | "
             f"{st.session_state.iteration_count} iterations | "
             f"Best Weighted Score: **{st.session_state.best_score:.2f}** | "
             f"Tokens: **{final_usage.formatted_summary()}**"
@@ -150,6 +179,7 @@ class OptimizationManager:
     def _update_progress_display(
         self,
         step: OptimizationStepResult,
+        platform: PlatformProfile,
         iterations: int,
         patience: int,
         early_stop: bool,
@@ -161,7 +191,7 @@ class OptimizationManager:
 
         current_score = step.evaluation.weighted_score()
         target_tag = (
-            f" | Refining Tweet #{step.target_tweet_index + 1}"
+            f" | Refining {platform.item_label} #{step.target_tweet_index + 1}"
             if step.target_tweet_index is not None
             else (" | Baseline" if step.is_baseline else "")
         )

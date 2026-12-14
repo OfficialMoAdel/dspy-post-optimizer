@@ -1,10 +1,12 @@
 """
-Central configuration and constants for DSPy Tweet & Thread Optimizer v7 (DSPy 3.5).
+Central configuration and constants for DSPy Social Content Optimizer v8 (DSPy 3.5).
+Supports X (Single & Thread), LinkedIn, Instagram (Post & Carousel), and Facebook.
 """
 
+from pathlib import Path
 from typing import Dict, List
 
-# Tweet & Thread Configuration
+# Tweet & Multi-Part Configuration
 TWEET_MAX_LENGTH = 280
 TWITTER_URL_LENGTH = 23  # X counts every URL as 23 characters via t.co
 DEFAULT_THREAD_LENGTH = 5
@@ -17,18 +19,49 @@ MIN_SCORE = 1
 MAX_SCORE = 9
 DEFAULT_SCORE = 5
 
-# File & Directory Paths
-CATEGORIES_FILE = "categories.json"
-THREAD_CATEGORIES_FILE = "thread_categories.json"
-SETTINGS_FILE = "settings.json"
-HISTORY_FILE = "input_history.json"
-OPTIMIZATION_HISTORY_FILE = "optimization_history.json"
-COMPILED_PROFILES_DIR = "compiled_profiles"
+# Project & Data Directory Paths
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+ENV_FILE = PROJECT_ROOT / ".env"
+DATA_DIR = PROJECT_ROOT / "data"
 
-# Extensible profile map (ready for future platforms in v8: linkedin, instagram, facebook)
+CATEGORIES_FILE = str(DATA_DIR / "categories.json")
+THREAD_CATEGORIES_FILE = str(DATA_DIR / "thread_categories.json")
+PLATFORM_CATEGORIES_FILE = str(DATA_DIR / "platform_categories.json")
+SETTINGS_FILE = str(DATA_DIR / "settings.json")
+HISTORY_FILE = str(DATA_DIR / "input_history.json")
+OPTIMIZATION_HISTORY_FILE = str(DATA_DIR / "optimization_history.json")
+COMPILED_PROFILES_DIR = str(DATA_DIR / "compiled_profiles")
+
+# Backwards-compatible profile filenames per platform_id
 PROFILE_FILENAMES: Dict[str, str] = {
+    "x_single": "x_single_voice.json",
+    "x_thread": "x_thread_voice.json",
+    "linkedin_post": "linkedin_post_voice.json",
+    "instagram_post": "instagram_post_voice.json",
+    "instagram_carousel": "instagram_carousel_voice.json",
+    "facebook_post": "facebook_post_voice.json",
+    # Legacy aliases from v7
     "single": "x_single_voice.json",
     "thread": "x_thread_voice.json",
+}
+
+# Default Active Platforms & Persona
+DEFAULT_PLATFORM_ID = "x_single"
+DEFAULT_ACTIVE_PLATFORMS: List[str] = [
+    "x_single",
+    "x_thread",
+    "linkedin_post",
+    "instagram_post",
+    "instagram_carousel",
+    "facebook_post",
+]
+DEFAULT_PERSONA_ID = "tech_practitioner"
+DEFAULT_LANGUAGE = "auto"
+
+LANGUAGE_OPTIONS: Dict[str, str] = {
+    "🌐 Auto (Match Input Language)": "auto",
+    "🇬🇧 English": "en",
+    "🇪🇬 Arabic (العربية)": "ar",
 }
 
 # History Configuration
@@ -64,14 +97,14 @@ DEFAULT_ENABLE_STREAMING = True
 DEFAULT_USE_COMPILED_VOICE = True
 
 # GEPA Compiler Defaults
-GEPA_DEFAULT_BUDGET = 12
+GEPA_DEFAULT_BUDGET = 16
 GEPA_MIN_BUDGET = 6
 GEPA_MAX_BUDGET = 60
 GEPA_MIN_EXAMPLES = 2
 
 HOOK_ANGLES: List[str] = [
     "Contrarian / Bold Opinion — challenge a common assumption directly in line 1 without clichés like 'Unpopular opinion'.",
-    "Direct Practitioner Takeaway — crisp, scannable lines leading with concrete tools, numbers, or lessons.",
+    "Direct Practical Takeaway — crisp, scannable lines leading with concrete specifics, numbers, or lessons.",
     "Pain-Point / Curiosity Gap — open with a sharp, relatable frustration that pulls the reader to keep reading.",
 ]
 
@@ -82,7 +115,7 @@ OPENROUTER_MAX_TOKENS = 16000
 GENERATOR_BASE_TEMPERATURE = 0.7
 GENERATOR_TEMP_STEP = 0.1
 GENERATOR_MAX_TEMPERATURE = 1.1
-EVALUATOR_TEMPERATURE = 0.0  # Deterministic judging
+EVALUATOR_TEMPERATURE = 0.0
 
 # DSPy Refine & Retry Configuration
 REFINE_MAX_ATTEMPTS = 3
@@ -93,17 +126,22 @@ DEFAULT_ITERATIONS = 4
 DEFAULT_PATIENCE = 2
 DEFAULT_USE_CACHE = True
 
-# Common AI preamble patterns to penalize in tweet generation
+# Common AI preamble patterns to penalize in generation
 AI_PREAMBLE_PREFIXES: List[str] = [
-    "here is your tweet",
-    "here's your tweet",
-    "here is an improved tweet",
-    "here's an improved tweet",
+    "here is your",
+    "here's your",
+    "here is an improved",
+    "here's an improved",
     "sure! here",
+    "sure, here",
     "tweet:",
+    "post:",
+    "caption:",
+    "إليك المنشور",
+    "تفضل المنشور",
 ]
 
-# Default Weighted Evaluation Categories (Single Tweet)
+# Legacy Default Weighted Evaluation Categories (X Single & Thread)
 DEFAULT_CATEGORIES: List[Dict[str, object]] = [
     {
         "name": "Engagement Potential",
@@ -112,7 +150,7 @@ DEFAULT_CATEGORIES: List[Dict[str, object]] = [
     },
     {
         "name": "Clarity & Readability",
-        "description": "How crisp, scannable, and easy to understand the tweet is",
+        "description": "How crisp, scannable, and easy to understand the post is",
         "weight": 1.2,
     },
     {
@@ -127,26 +165,25 @@ DEFAULT_CATEGORIES: List[Dict[str, object]] = [
     },
 ]
 
-# Default Weighted Evaluation Categories (Thread Mode)
 DEFAULT_THREAD_CATEGORIES: List[Dict[str, object]] = [
     {
         "name": "Hook Strength",
-        "description": "First tweet creates a clear curiosity gap or promise that compels reading",
+        "description": "First item creates a clear curiosity gap or promise that compels reading",
         "weight": 2.0,
     },
     {
         "name": "Flow & Transitions",
-        "description": "Each tweet naturally leads into the next with open loops and zero abrupt jumps",
+        "description": "Each part naturally leads into the next with open loops and zero abrupt jumps",
         "weight": 1.5,
     },
     {
         "name": "Pacing & Density",
-        "description": "One focused idea per tweet with no filler or AI clichés",
+        "description": "One focused idea per part with no filler or AI clichés",
         "weight": 1.0,
     },
     {
         "name": "Payoff & Clarity",
-        "description": "Final tweet delivers on the hook's promise with a clear takeaway",
+        "description": "Final part delivers on the hook's promise with a clear takeaway",
         "weight": 1.0,
     },
 ]
@@ -159,7 +196,7 @@ COLOR_FAILURE = "#ff0000"
 COLOR_NEUTRAL = "#ffffff"
 
 # UI Configuration
-PAGE_TITLE = "DSPy Tweet & Thread Optimizer v7"
+PAGE_TITLE = "DSPy Social Content Optimizer v8"
 PAGE_LAYOUT = "wide"
 HISTORY_RECENT_INDICATOR = "🕐 "
 HISTORY_RECENT_COUNT = 3
@@ -169,7 +206,7 @@ SIDEBAR_COL_DELETE = 1
 MAIN_COL_INPUT = 2
 MAIN_COL_STATS = 1
 CHART_HEIGHT = 400
-INPUT_HEIGHT = 120
+INPUT_HEIGHT = 130
 ITERATION_SLEEP_TIME = 0.05
 CATEGORY_DISPLAY_MAX_LENGTH = 30
 CATEGORY_DISPLAY_TRUNCATION = "..."
@@ -178,10 +215,12 @@ CATEGORY_IMPROVEMENT_MAX_LENGTH = 50
 # Error Messages
 ERROR_PARSING = "Evaluation parsing mismatch"
 ERROR_VALIDATION = "Evaluation validation error"
-ERROR_GENERATION = "Tweet generation failed"
-ERROR_EVALUATION = "Tweet evaluation failed"
+ERROR_GENERATION = "Content generation failed"
+ERROR_EVALUATION = "Content evaluation failed"
 ERROR_DSPy_INIT = "DSPy initialization failed"
-ERROR_NO_API_KEY = "OPENROUTER_API_KEY is required. Set it in your .env file or environment variables."
+ERROR_NO_API_KEY = (
+    "OPENROUTER_API_KEY is required. Set it in your .env file or environment variables."
+)
 ERROR_SAVE_CATEGORIES = "Failed to save categories"
 ERROR_LOAD_CATEGORIES = "Failed to load categories"
 ERROR_SAVE_SETTINGS = "Failed to save settings"

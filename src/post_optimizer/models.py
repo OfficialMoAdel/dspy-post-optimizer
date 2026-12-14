@@ -1,10 +1,13 @@
 """
-Pydantic v2 data models for single tweet, surgical thread, token tracking, and GEPA profiles (v7).
+Pydantic v2 data models for multi-platform content optimization, smart routing,
+parallel cascade repurposing, token tracking, and GEPA profiles (v8).
 """
 
 from typing import Any, Dict, List, Literal, Optional, Union
+
 from pydantic import BaseModel, Field, field_validator
-from constants import MIN_SCORE, MAX_SCORE
+
+from post_optimizer.constants import MAX_SCORE, MIN_SCORE
 
 
 class TokenUsage(BaseModel):
@@ -47,6 +50,9 @@ class CompiledProfileInfo(BaseModel):
     adapter_used: str = "xml"
     budget_calls: int = 0
     learned_instructions: str = ""
+    baseline_val_score: Optional[float] = None
+    best_val_score: Optional[float] = None
+    candidates_explored: int = 0
 
 
 class CategoryConfig(BaseModel):
@@ -60,6 +66,56 @@ class CategoryConfig(BaseModel):
         if self.description:
             return f"{self.name} (weight {self.weight:.1f}): {self.description}"
         return f"{self.name} (weight {self.weight:.1f})"
+
+
+class PlatformProfile(BaseModel):
+    """Defines structural constraints, fold rules, and defaults for a social platform."""
+
+    id: str
+    name: str
+    short_label: str
+    icon: str
+    kind: Literal["single", "multi"] = "single"
+    item_label: str = "Post"  # e.g., "Tweet", "Post", "Slide", "Caption"
+    max_chars: int = 280
+    ideal_min_chars: int = 80
+    ideal_max_chars: int = 260
+    hook_fold_chars: Optional[int] = None  # e.g., 210 for LinkedIn, 125 for Instagram
+    counts_urls_as_23: bool = False
+    default_parts: int = 5
+    formatting_rules: str = ""
+    default_categories: List[CategoryConfig] = Field(default_factory=list)
+
+
+class PersonaPreset(BaseModel):
+    """Voice and goal preset so both technical creators and local businesses get great defaults."""
+
+    id: str
+    label: str
+    description: str
+    voice_guidance: str
+    cta_style: str
+
+
+class RouteRecommendation(BaseModel):
+    """Output of Smart Content Router suggesting Anchor & Cascade platforms."""
+
+    recommended_anchor: str
+    recommended_cascade: List[str] = Field(default_factory=list)
+    suggested_parts: int = 5
+    reasoning: str = ""
+
+
+class CascadeDraft(BaseModel):
+    """A single platform-adapted draft generated via Parallel Cascade."""
+
+    platform_id: str
+    platform_label: str
+    kind: Literal["single", "multi"] = "single"
+    content: Union[str, List[str]]
+    visual_suggestion: str = ""
+    language: str = "auto"
+    char_info: str = ""
 
 
 class CategoryEvaluation(BaseModel):
@@ -77,7 +133,9 @@ class CategoryEvaluation(BaseModel):
     @classmethod
     def validate_score(cls, value: int) -> int:
         if not isinstance(value, int) or not (MIN_SCORE <= value <= MAX_SCORE):
-            raise ValueError(f"Score {value} must be an integer between {MIN_SCORE} and {MAX_SCORE}")
+            raise ValueError(
+                f"Score {value} must be an integer between {MIN_SCORE} and {MAX_SCORE}"
+            )
         return value
 
 
@@ -93,16 +151,18 @@ class EvaluationResult(BaseModel):
     )
     weakest_tweet_index: Optional[int] = Field(
         default=None,
-        description="0-based index of the weakest tweet or transition in a thread",
+        description="0-based index of the weakest item or transition in a multi-part post",
     )
     weakest_tweet_critique: Optional[str] = Field(
         default=None,
-        description="Actionable critique explaining why that specific tweet is weakest",
+        description="Actionable critique explaining why that specific item is weakest",
     )
 
     @field_validator("evaluations")
     @classmethod
-    def validate_evaluations(cls, evals: List[CategoryEvaluation]) -> List[CategoryEvaluation]:
+    def validate_evaluations(
+        cls, evals: List[CategoryEvaluation]
+    ) -> List[CategoryEvaluation]:
         if not evals:
             raise ValueError("Must have at least one category evaluation")
         return evals
@@ -121,7 +181,10 @@ class EvaluationResult(BaseModel):
         if self.weights and len(self.weights) == len(self.evaluations):
             total_weight = sum(self.weights)
             if total_weight > 0:
-                return sum(ev.score * w for ev, w in zip(self.evaluations, self.weights)) / total_weight
+                return (
+                    sum(ev.score * w for ev, w in zip(self.evaluations, self.weights))
+                    / total_weight
+                )
         return self.average_score()
 
     def __gt__(self, other: object) -> bool:
@@ -136,29 +199,14 @@ class EvaluationResult(BaseModel):
 
 
 class ThreadBeat(BaseModel):
-    """Structural plan for a single tweet inside a thread."""
+    """Structural plan for a single tweet or carousel slide inside a multi-part post."""
 
     index: int = Field(ge=0)
     role: Literal["hook", "body", "transition", "payoff"]
-    key_point: str = Field(description="The single focused idea this tweet communicates")
+    key_point: str = Field(description="The single focused idea this part communicates")
     transition_goal: str = Field(
-        description="How the end of this tweet pulls the reader into the next tweet (or closes on payoff)"
+        description="How the end of this part pulls the reader into the next part (or closes on payoff)"
     )
-
-
-class TweetThread(BaseModel):
-    """Structured thread representation."""
-
-    beats: List[ThreadBeat]
-    tweets: List[str]
-
-    @field_validator("tweets")
-    @classmethod
-    def validate_tweets(cls, tweets: List[str]) -> List[str]:
-        cleaned = [t.strip() for t in tweets if t and t.strip()]
-        if len(cleaned) < 2:
-            raise ValueError("Thread must contain at least 2 non-empty tweets")
-        return cleaned
 
 
 class FailedAttempt(BaseModel):
@@ -171,7 +219,7 @@ class FailedAttempt(BaseModel):
 
 
 class OptimizationStepResult(BaseModel):
-    """Unified yield payload for both Single Tweet and Thread optimizers."""
+    """Unified yield payload for both Single and Multi-Part (Thread/Carousel) optimizers."""
 
     iteration: int
     best_content: Union[str, List[str]]
@@ -189,10 +237,11 @@ class OptimizationStepResult(BaseModel):
 
 
 class OptimizationRecord(BaseModel):
-    """Persisted record of a completed optimization run."""
+    """Persisted record of a completed optimization run (backwards-compatible with v7)."""
 
     timestamp: str
-    mode: Literal["single", "thread"]
+    mode: str = "single"  # legacy 'single'/'thread' or platform_id like 'linkedin_post'
+    platform_id: str = "x_single"
     input_text: str
     best_output: Union[str, List[str]]
     best_score: float

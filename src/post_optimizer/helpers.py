@@ -1,32 +1,57 @@
 """
-Helper utilities for text validation, LM history token tracking, category normalization, diffing, and formatting.
+Helper utilities for text validation, RTL/Arabic detection, LM history token tracking,
+platform-aware length checks, category normalization, diffing, and formatting (v8).
 """
 
 import difflib
 import html
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
-from constants import (
+
+from post_optimizer.constants import (
     AI_PREAMBLE_PREFIXES,
+    DEFAULT_ACTIVE_PLATFORMS,
     DEFAULT_ADAPTER,
     DEFAULT_ENABLE_STREAMING,
+    DEFAULT_LANGUAGE,
     DEFAULT_PARALLEL_ANGLES,
+    DEFAULT_PERSONA_ID,
+    DEFAULT_PLATFORM_ID,
     DEFAULT_USE_COMPILED_VOICE,
     MAX_SCORE,
     THREAD_NUMBERING_RESERVE,
     TWEET_MAX_LENGTH,
     TWITTER_URL_LENGTH,
 )
-from models import CategoryConfig, EvaluationResult, FailedAttempt, TokenUsage
+from post_optimizer.models import (
+    CategoryConfig,
+    EvaluationResult,
+    FailedAttempt,
+    PlatformProfile,
+    TokenUsage,
+)
 
 URL_REGEX = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
-LEADING_NUM_REGEX = re.compile(r"^\s*(?:\d+/\d+|\d+[.)])\s*")
+LEADING_NUM_REGEX = re.compile(
+    r"^\s*(?:\d+/\d+|\d+[.)]|Slide\s+\d+[:.)\-]?)\s*", re.IGNORECASE
+)
+ARABIC_CHAR_REGEX = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]")
+
+
+def is_rtl_text(text: str) -> bool:
+    """Detect whether text is primarily Arabic/RTL for clean card rendering."""
+    if not text:
+        return False
+    arabic_chars = len(ARABIC_CHAR_REGEX.findall(text))
+    return arabic_chars >= 4 or (
+        len(text) > 0 and arabic_chars / max(1, len(text)) > 0.15
+    )
 
 
 def _get_dspy_global_history() -> Optional[List[Any]]:
-    """Access DSPy's GLOBAL_HISTORY list (captures calls even from lm.copy() inside Refine/Parallel)."""
     try:
         from dspy.clients.base_lm import GLOBAL_HISTORY
+
         if isinstance(GLOBAL_HISTORY, list):
             return GLOBAL_HISTORY
     except Exception:
@@ -35,22 +60,30 @@ def _get_dspy_global_history() -> Optional[List[Any]]:
 
 
 def _parse_usage_obj(raw_usage: Any) -> Tuple[int, int, int]:
-    """Extract (prompt_tokens, completion_tokens, total_tokens) from dict or Pydantic/OpenAI usage object."""
     if raw_usage is None:
         return 0, 0, 0
     if isinstance(raw_usage, dict):
         p = int(raw_usage.get("prompt_tokens") or raw_usage.get("input_tokens") or 0)
-        c = int(raw_usage.get("completion_tokens") or raw_usage.get("output_tokens") or 0)
+        c = int(
+            raw_usage.get("completion_tokens") or raw_usage.get("output_tokens") or 0
+        )
         t = int(raw_usage.get("total_tokens") or (p + c))
         return p, c, t
-    p = int(getattr(raw_usage, "prompt_tokens", None) or getattr(raw_usage, "input_tokens", None) or 0)
-    c = int(getattr(raw_usage, "completion_tokens", None) or getattr(raw_usage, "output_tokens", None) or 0)
+    p = int(
+        getattr(raw_usage, "prompt_tokens", None)
+        or getattr(raw_usage, "input_tokens", None)
+        or 0
+    )
+    c = int(
+        getattr(raw_usage, "completion_tokens", None)
+        or getattr(raw_usage, "output_tokens", None)
+        or 0
+    )
     t = int(getattr(raw_usage, "total_tokens", None) or (p + c))
     return p, c, t
 
 
 def _usage_from_history_entries(entries: Sequence[Any]) -> TokenUsage:
-    """Aggregate real token usage and cache hits from DSPy LM history entries."""
     prompt_t = 0
     comp_t = 0
     total_t = 0
@@ -62,7 +95,6 @@ def _usage_from_history_entries(entries: Sequence[Any]) -> TokenUsage:
             continue
         usage_raw = entry.get("usage")
         if not usage_raw:
-            # Check nested response.usage if present
             resp = entry.get("response")
             if isinstance(resp, dict):
                 usage_raw = resp.get("usage")
@@ -76,7 +108,6 @@ def _usage_from_history_entries(entries: Sequence[Any]) -> TokenUsage:
             total_t += t
             calls += 1
         else:
-            # Cache hits in DSPy/LiteLLM record empty usage dict
             cached_calls += 1
 
     return TokenUsage(
@@ -89,7 +120,6 @@ def _usage_from_history_entries(entries: Sequence[Any]) -> TokenUsage:
 
 
 def snapshot_lm_history(*lms: Any) -> Tuple[int, Dict[int, int]]:
-    """Capture current length of GLOBAL_HISTORY and individual LM histories before a step."""
     gh = _get_dspy_global_history()
     gh_len = len(gh) if gh is not None else -1
     per_lm: Dict[int, int] = {}
@@ -104,11 +134,6 @@ def collect_lm_history_usage(
     *lms: Any,
     fallback_usage: Optional[TokenUsage] = None,
 ) -> TokenUsage:
-    """
-    Compute exact token delta since `snapshot`.
-    Prefers DSPy GLOBAL_HISTORY (catches Refine/Parallel/lm.copy calls),
-    falls back to per-LM `.history`, then `fallback_usage`.
-    """
     gh_start, per_lm_start = snapshot
     gh = _get_dspy_global_history()
     if gh is not None and gh_start >= 0 and len(gh) > gh_start:
@@ -122,7 +147,9 @@ def collect_lm_history_usage(
         if lm is not None and hasattr(lm, "history") and isinstance(lm.history, list):
             start_idx = per_lm_start.get(id(lm), 0)
             if len(lm.history) > start_idx:
-                combined = combined + _usage_from_history_entries(lm.history[start_idx:])
+                combined = combined + _usage_from_history_entries(
+                    lm.history[start_idx:]
+                )
 
     if combined.total_tokens > 0 or combined.cached_calls > 0:
         return combined
@@ -130,7 +157,6 @@ def collect_lm_history_usage(
 
 
 def extract_prediction_usage(pred: Any) -> TokenUsage:
-    """Safely extract prompt/completion/total token counts from a DSPy Prediction."""
     if pred is None or not hasattr(pred, "get_lm_usage"):
         return TokenUsage()
     try:
@@ -162,9 +188,8 @@ def extract_prediction_usage(pred: Any) -> TokenUsage:
 
 
 def normalize_categories(
-    categories: Sequence[Union[CategoryConfig, Dict[str, Any], str]]
+    categories: Sequence[Union[CategoryConfig, Dict[str, Any], str]],
 ) -> List[CategoryConfig]:
-    """Accept legacy List[str], dicts, or CategoryConfig objects and return CategoryConfig list."""
     normalized: List[CategoryConfig] = []
     for item in categories:
         if isinstance(item, CategoryConfig):
@@ -175,23 +200,25 @@ def normalize_categories(
             raw = item.strip()
             if " - " in raw:
                 name, desc = raw.split(" - ", 1)
-                normalized.append(CategoryConfig(name=name.strip(), description=desc.strip()))
+                normalized.append(
+                    CategoryConfig(name=name.strip(), description=desc.strip())
+                )
             else:
                 normalized.append(CategoryConfig(name=raw, description=""))
     return normalized
 
 
 def clean_tweet_text(tweet: str) -> str:
-    """Strip surrounding whitespace and accidental wrapping quotes."""
     text = (tweet or "").strip()
     if len(text) >= 2 and text[0] == text[-1] and text[0] in ('"', "'"):
         text = text[1:-1].strip()
     return text
 
 
-def tweet_effective_length(tweet: str) -> int:
-    """Calculate X/Twitter character length (every URL counts as 23 chars)."""
+def tweet_effective_length(tweet: str, counts_urls_as_23: bool = True) -> int:
     text = clean_tweet_text(tweet)
+    if not counts_urls_as_23:
+        return len(text)
     urls = URL_REGEX.findall(text)
     if not urls:
         return len(text)
@@ -199,39 +226,53 @@ def tweet_effective_length(tweet: str) -> int:
     return len(without_urls) + len(urls) * TWITTER_URL_LENGTH
 
 
+def platform_effective_length(
+    text: str, platform: Optional[PlatformProfile] = None
+) -> int:
+    counts_23 = platform.counts_urls_as_23 if platform is not None else True
+    return tweet_effective_length(text, counts_urls_as_23=counts_23)
+
+
 def has_ai_preamble(tweet: str) -> bool:
-    """Detect chatty LLM preambles like 'Here is your tweet:'."""
     lower = clean_tweet_text(tweet).lower()
     return any(lower.startswith(prefix) for prefix in AI_PREAMBLE_PREFIXES)
 
 
-def is_valid_tweet(tweet: str, max_length: int = TWEET_MAX_LENGTH) -> bool:
-    """Check non-empty, within X character limit, and free of AI preamble."""
+def is_valid_tweet(
+    tweet: str,
+    max_length: int = TWEET_MAX_LENGTH,
+    counts_urls_as_23: bool = True,
+) -> bool:
     text = clean_tweet_text(tweet)
     if not text:
         return False
     if has_ai_preamble(text):
         return False
-    return tweet_effective_length(text) <= max_length
+    return (
+        tweet_effective_length(text, counts_urls_as_23=counts_urls_as_23) <= max_length
+    )
 
 
-def thread_tweet_max_length(reserve_numbering: bool = True) -> int:
-    """Effective character budget per tweet inside a thread."""
-    return TWEET_MAX_LENGTH - THREAD_NUMBERING_RESERVE if reserve_numbering else TWEET_MAX_LENGTH
+def thread_tweet_max_length(
+    reserve_numbering: bool = True,
+    base_max_chars: int = TWEET_MAX_LENGTH,
+) -> int:
+    return (
+        base_max_chars - THREAD_NUMBERING_RESERVE
+        if reserve_numbering
+        else base_max_chars
+    )
 
 
 def strip_leading_numbering(tweet: str) -> str:
-    """Remove accidental '1/5 ' or '1. ' prefixes so numbering stays consistent."""
     return LEADING_NUM_REGEX.sub("", clean_tweet_text(tweet)).strip()
 
 
 def format_categories_for_prompt(categories: List[CategoryConfig]) -> List[str]:
-    """Format categories as a clean numbered list (never comma-joined)."""
     return [f"{i + 1}. {cat.formatted_label()}" for i, cat in enumerate(categories)]
 
 
 def format_evaluation_for_generator(evaluation: Optional[EvaluationResult]) -> str:
-    """Format category-by-category reasoning and weighted score for the generator."""
     if not evaluation or not evaluation.evaluations:
         return ""
     lines = [f"Overall Weighted Score: {evaluation.weighted_score():.2f}/{MAX_SCORE}"]
@@ -241,63 +282,74 @@ def format_evaluation_for_generator(evaluation: Optional[EvaluationResult]) -> s
 
 
 def format_failed_attempts(failed_attempts: List[FailedAttempt]) -> str:
-    """Summarize rejected attempts so the generator explores a new angle."""
     if not failed_attempts:
         return "None yet."
     lines = []
     for attempt in failed_attempts:
         lines.append(
             f"- Attempt #{attempt.iteration} (Score {attempt.score:.2f}): "
-            f"\"{attempt.content_preview}\" -> Why it failed: {attempt.key_critique}"
+            f'"{attempt.content_preview}" -> Why it failed: {attempt.key_critique}'
         )
     return "\n".join(lines)
 
 
 def extract_weakest_critique(evaluation: EvaluationResult) -> str:
-    """Pull the lowest-scoring category's reasoning as a concise critique."""
     weakest = min(evaluation.evaluations, key=lambda ev: ev.score)
     return f"{weakest.category} ({weakest.score}/{MAX_SCORE}): {weakest.reasoning}"
 
 
-def format_style_examples(style_examples: Optional[List[str]]) -> str:
-    """Format optional user-provided voice/style examples."""
-    if not style_examples:
+def format_style_examples(
+    style_examples: Optional[List[str]],
+    platform_context: str = "",
+) -> str:
+    parts: List[str] = []
+    if platform_context.strip():
+        parts.append(platform_context.strip())
+    if style_examples:
+        cleaned = [ex.strip() for ex in style_examples if ex and ex.strip()]
+        if cleaned:
+            parts.append("Author Style Examples:\n" + "\n---\n".join(cleaned))
+    if not parts:
         return "No style examples provided; write in a clear, direct, human voice."
-    cleaned = [ex.strip() for ex in style_examples if ex and ex.strip()]
-    if not cleaned:
-        return "No style examples provided; write in a clear, direct, human voice."
-    return "\n---\n".join(cleaned)
+    return "\n\n".join(parts)
 
 
 def parse_style_examples_text(raw_text: str) -> List[str]:
-    """Split user-pasted style examples separated by blank lines or '---'."""
     if not raw_text or not raw_text.strip():
         return []
     blocks = re.split(r"\n\s*---\s*\n|\n\s*\n", raw_text.strip())
     return [b.strip() for b in blocks if b.strip()]
 
 
-def format_thread_for_prompt(tweets: List[str]) -> str:
-    """Format a thread with clear [1/N] headers for the evaluator."""
+def format_thread_for_prompt(tweets: List[str], item_label: str = "Part") -> str:
     total = len(tweets)
-    return "\n\n".join(f"[{i + 1}/{total}]\n{t}" for i, t in enumerate(tweets))
+    return "\n\n".join(
+        f"[{item_label} {i + 1}/{total}]\n{t}" for i, t in enumerate(tweets)
+    )
 
 
-def format_thread_for_export(tweets: List[str], add_numbering: bool = True) -> str:
-    """Format final thread ready to copy & paste into X."""
+def format_thread_for_export(
+    tweets: List[str],
+    add_numbering: bool = True,
+    item_label: str = "",
+) -> str:
     total = len(tweets)
     formatted = []
     for i, tweet in enumerate(tweets):
         text = clean_tweet_text(tweet)
         if add_numbering:
-            formatted.append(f"{text}\n\n{i + 1}/{total}")
+            tag = (
+                f"{item_label} {i + 1}/{total}".strip()
+                if item_label
+                else f"{i + 1}/{total}"
+            )
+            formatted.append(f"{text}\n\n{tag}")
         else:
             formatted.append(text)
     return "\n\n---\n\n".join(formatted)
 
 
 def render_word_diff_html(original: str, optimized: str) -> str:
-    """Build an inline HTML word-level diff between original draft and optimized tweet."""
     orig_words = original.split()
     opt_words = optimized.split()
     matcher = difflib.SequenceMatcher(None, orig_words, opt_words)
@@ -314,7 +366,9 @@ def render_word_diff_html(original: str, optimized: str) -> str:
         elif tag == "replace":
             removed = html.escape(" ".join(orig_words[i1:i2]))
             added = html.escape(" ".join(opt_words[j1:j2]))
-            parts.append(f'<span class="diff-del">{removed}</span> <span class="diff-add">{added}</span>')
+            parts.append(
+                f'<span class="diff-del">{removed}</span> <span class="diff-add">{added}</span>'
+            )
     return " ".join(parts)
 
 
@@ -328,6 +382,10 @@ def build_settings_dict(
     use_parallel_angles: bool = DEFAULT_PARALLEL_ANGLES,
     enable_streaming: bool = DEFAULT_ENABLE_STREAMING,
     use_compiled_voice: bool = DEFAULT_USE_COMPILED_VOICE,
+    platform_id: str = DEFAULT_PLATFORM_ID,
+    active_platforms: Optional[List[str]] = None,
+    persona_id: str = DEFAULT_PERSONA_ID,
+    language: str = DEFAULT_LANGUAGE,
 ) -> Dict[str, Any]:
     return {
         "selected_model": selected_model,
@@ -339,6 +397,10 @@ def build_settings_dict(
         "use_parallel_angles": use_parallel_angles,
         "enable_streaming": enable_streaming,
         "use_compiled_voice": use_compiled_voice,
+        "platform_id": platform_id,
+        "active_platforms": active_platforms or list(DEFAULT_ACTIVE_PLATFORMS),
+        "persona_id": persona_id,
+        "language": language,
     }
 
 

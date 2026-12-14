@@ -1,31 +1,34 @@
 """
-File I/O, OpenRouter catalog fetching, DSPy 3.5 adapter/LM management, and history persistence.
+File I/O, OpenRouter catalog fetching, per-platform categories, DSPy 3.5 adapter/LM management,
+and history persistence (v8).
 """
 
 import json
 import os
-from dotenv import load_dotenv
-
-load_dotenv()
-
 from typing import Any, Dict, List, Optional
+
 import dspy
 import streamlit as st
-from constants import (
+from dotenv import load_dotenv
+
+from post_optimizer.constants import (
     AVAILABLE_MODELS,
     CATEGORIES_FILE,
+    DATA_DIR,
+    DEFAULT_ACTIVE_PLATFORMS,
     DEFAULT_ADAPTER,
-    DEFAULT_CATEGORIES,
     DEFAULT_ENABLE_STREAMING,
     DEFAULT_EVALUATOR_MODEL,
     DEFAULT_ITERATIONS,
+    DEFAULT_LANGUAGE,
     DEFAULT_MODEL,
     DEFAULT_PARALLEL_ANGLES,
     DEFAULT_PATIENCE,
-    DEFAULT_THREAD_CATEGORIES,
+    DEFAULT_PERSONA_ID,
+    DEFAULT_PLATFORM_ID,
     DEFAULT_USE_CACHE,
     DEFAULT_USE_COMPILED_VOICE,
-    ERROR_DSPy_INIT,
+    ENV_FILE,
     ERROR_LOAD_CATEGORIES,
     ERROR_LOAD_HISTORY,
     ERROR_LOAD_SETTINGS,
@@ -41,15 +44,19 @@ from constants import (
     OPENROUTER_API_BASE,
     OPENROUTER_MAX_TOKENS,
     OPTIMIZATION_HISTORY_FILE,
+    PLATFORM_CATEGORIES_FILE,
     SETTINGS_FILE,
     THREAD_CATEGORIES_FILE,
+    ERROR_DSPy_INIT,
 )
-from helpers import is_valid_tweet, normalize_categories, tweet_effective_length
-from models import CategoryConfig, OptimizationRecord
+from post_optimizer.helpers import is_valid_tweet, normalize_categories, tweet_effective_length
+from post_optimizer.models import CategoryConfig, OptimizationRecord
+from post_optimizer.platforms import PLATFORM_PROFILES, get_platform_profile
+
+load_dotenv(ENV_FILE)
 
 
 def get_dspy_adapter(adapter_key: str = DEFAULT_ADAPTER) -> Any:
-    """Instantiate the selected DSPy 3.5 Adapter with graceful fallback."""
     key = (adapter_key or DEFAULT_ADAPTER).lower().strip()
     if key == "xml" and hasattr(dspy, "XMLAdapter"):
         return dspy.XMLAdapter()
@@ -66,7 +73,6 @@ def get_dspy_adapter(adapter_key: str = DEFAULT_ADAPTER) -> Any:
 
 @st.cache_resource
 def _get_base_dspy_lm(model_name: str, temperature: float, use_cache: bool) -> dspy.LM:
-    """Create a cached base DSPy LM instance for a (model, temperature, cache) tuple."""
     openrouter_key = os.getenv("OPENROUTER_API_KEY")
     if not openrouter_key:
         raise ValueError(ERROR_NO_API_KEY)
@@ -87,11 +93,12 @@ def get_dspy_lm(
     use_cache: bool = DEFAULT_USE_CACHE,
     rollout_id: Optional[int] = None,
 ) -> dspy.LM:
-    """Return a DSPy LM instance with optional rollout_id cache bypass."""
     try:
         base_lm = _get_base_dspy_lm(model_name, round(temperature, 2), use_cache)
         if rollout_id is not None and temperature > 0:
-            return base_lm.copy(rollout_id=rollout_id, temperature=round(temperature, 2))
+            return base_lm.copy(
+                rollout_id=rollout_id, temperature=round(temperature, 2)
+            )
         return base_lm
     except Exception as e:
         raise RuntimeError(f"Failed to create LM ({model_name}): {str(e)}") from e
@@ -101,7 +108,6 @@ def get_evaluator_lm(
     model_name: str = DEFAULT_EVALUATOR_MODEL,
     use_cache: bool = DEFAULT_USE_CACHE,
 ) -> dspy.LM:
-    """Deterministic LM (temperature=0.0) dedicated to scoring and critique."""
     return get_dspy_lm(
         model_name=model_name,
         temperature=EVALUATOR_TEMPERATURE,
@@ -115,7 +121,6 @@ def initialize_dspy(
     use_cache: bool = DEFAULT_USE_CACHE,
     adapter_key: str = DEFAULT_ADAPTER,
 ) -> bool:
-    """Configure DSPy global cache, token usage tracking, adapter, and default LM."""
     try:
         dspy.configure_cache(
             enable_memory_cache=use_cache,
@@ -142,11 +147,12 @@ def initialize_dspy(
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_openrouter_models(free_only: bool = False) -> Dict[str, str]:
-    """Fetch live model catalog from OpenRouter (/api/v1/models)."""
     import urllib.request
 
     url = f"{OPENROUTER_API_BASE}/models"
-    req = urllib.request.Request(url, headers={"User-Agent": "dspy-tweet-optimizer/7.0"})
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "dspy-social-optimizer/8.0"}
+    )
     try:
         with urllib.request.urlopen(req, timeout=12) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
@@ -163,7 +169,10 @@ def fetch_openrouter_models(free_only: bool = False) -> Dict[str, str]:
                 continue
 
             lower_id = model_id.lower()
-            if any(skip in lower_id for skip in ("embed", "rerank", "transcribe", "whisper", "tts")):
+            if any(
+                skip in lower_id
+                for skip in ("embed", "rerank", "transcribe", "whisper", "tts")
+            ):
                 continue
 
             pricing = m.get("pricing") or {}
@@ -189,7 +198,12 @@ def fetch_openrouter_models(free_only: bool = False) -> Dict[str, str]:
                 label = f"{name} [{model_id}]"
                 paid_entries.append((label, dspy_id))
 
-        free_entries.sort(key=lambda item: (0 if item[1] == "openrouter/openrouter/free" else 1, item[0].lower()))
+        free_entries.sort(
+            key=lambda item: (
+                0 if item[1] == "openrouter/openrouter/free" else 1,
+                item[0].lower(),
+            )
+        )
         paid_entries.sort(key=lambda item: item[0].lower())
 
         result: Dict[str, str] = {}
@@ -201,45 +215,62 @@ def fetch_openrouter_models(free_only: bool = False) -> Dict[str, str]:
         return dict(AVAILABLE_MODELS)
 
 
-def save_categories(categories: List[Any], filepath: str = CATEGORIES_FILE) -> None:
+def load_all_platform_categories() -> Dict[str, List[CategoryConfig]]:
+    """
+    Load per-platform categories from `platform_categories.json`, seamlessly migrating
+    legacy `categories.json` (x_single) and `thread_categories.json` (x_thread).
+    """
+    result: Dict[str, List[CategoryConfig]] = {
+        pid: [CategoryConfig(**c.model_dump()) for c in prof.default_categories]
+        for pid, prof in PLATFORM_PROFILES.items()
+    }
+
+    # Migrate legacy files if present
+    for legacy_path, pid in (
+        (CATEGORIES_FILE, "x_single"),
+        (THREAD_CATEGORIES_FILE, "x_thread"),
+    ):
+        if os.path.exists(legacy_path):
+            try:
+                with open(legacy_path, "r", encoding="utf-8") as f:
+                    raw = json.load(f)
+                if isinstance(raw, list) and raw:
+                    result[pid] = normalize_categories(raw)
+            except Exception:
+                pass
+
+    if os.path.exists(PLATFORM_CATEGORIES_FILE):
+        try:
+            with open(PLATFORM_CATEGORIES_FILE, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+            if isinstance(saved, dict):
+                for pid, raw_list in saved.items():
+                    if pid in result and isinstance(raw_list, list) and raw_list:
+                        result[pid] = normalize_categories(raw_list)
+        except Exception as e:
+            st.error(f"{ERROR_LOAD_CATEGORIES}: {str(e)}")
+
+    return result
+
+
+def save_all_platform_categories(
+    platform_categories: Dict[str, List[CategoryConfig]],
+) -> None:
     try:
-        normalized = normalize_categories(categories)
-        payload = [cat.model_dump() for cat in normalized]
-        with open(filepath, "w", encoding="utf-8") as f:
+        payload = {
+            pid: [cat.model_dump() for cat in normalize_categories(cats)]
+            for pid, cats in platform_categories.items()
+        }
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with open(PLATFORM_CATEGORIES_FILE, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
     except Exception as e:
         st.error(f"{ERROR_SAVE_CATEGORIES}: {str(e)}")
 
 
-def load_categories(
-    filepath: str = CATEGORIES_FILE,
-    defaults: Optional[List[Dict[str, object]]] = None,
-) -> List[CategoryConfig]:
-    fallback = defaults if defaults is not None else DEFAULT_CATEGORIES
-    try:
-        if os.path.exists(filepath):
-            with open(filepath, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-            if isinstance(raw, list):
-                return normalize_categories(raw)
-        default_cats = normalize_categories(fallback)
-        save_categories(default_cats, filepath)
-        return default_cats
-    except Exception as e:
-        st.error(f"{ERROR_LOAD_CATEGORIES}: {str(e)}")
-        return normalize_categories(fallback)
-
-
-def load_thread_categories() -> List[CategoryConfig]:
-    return load_categories(filepath=THREAD_CATEGORIES_FILE, defaults=DEFAULT_THREAD_CATEGORIES)
-
-
-def save_thread_categories(categories: List[Any]) -> None:
-    save_categories(categories, filepath=THREAD_CATEGORIES_FILE)
-
-
 def save_settings(settings: Dict[str, Any]) -> None:
     try:
+        os.makedirs(DATA_DIR, exist_ok=True)
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
             json.dump(settings, f, indent=2)
     except Exception as e:
@@ -257,6 +288,10 @@ def get_default_settings() -> Dict[str, Any]:
         "use_parallel_angles": DEFAULT_PARALLEL_ANGLES,
         "enable_streaming": DEFAULT_ENABLE_STREAMING,
         "use_compiled_voice": DEFAULT_USE_COMPILED_VOICE,
+        "platform_id": DEFAULT_PLATFORM_ID,
+        "active_platforms": list(DEFAULT_ACTIVE_PLATFORMS),
+        "persona_id": DEFAULT_PERSONA_ID,
+        "language": DEFAULT_LANGUAGE,
     }
 
 
@@ -268,6 +303,17 @@ def load_settings() -> Dict[str, Any]:
             if isinstance(settings, dict):
                 merged = get_default_settings()
                 merged.update(settings)
+                # Ensure active_platforms is valid and non-empty
+                valid_active = [
+                    p
+                    for p in merged.get("active_platforms", [])
+                    if p in PLATFORM_PROFILES
+                ]
+                if not valid_active:
+                    valid_active = list(DEFAULT_ACTIVE_PLATFORMS)
+                merged["active_platforms"] = valid_active
+                if merged.get("platform_id") not in valid_active:
+                    merged["platform_id"] = valid_active[0]
                 return merged
         defaults = get_default_settings()
         save_settings(defaults)
@@ -279,6 +325,7 @@ def load_settings() -> Dict[str, Any]:
 
 def save_input_history(history: List[str]) -> None:
     try:
+        os.makedirs(DATA_DIR, exist_ok=True)
         with open(HISTORY_FILE, "w", encoding="utf-8") as f:
             json.dump(history, f, indent=2, ensure_ascii=False)
     except Exception as e:
@@ -312,7 +359,16 @@ def load_optimization_history() -> List[OptimizationRecord]:
             with open(OPTIMIZATION_HISTORY_FILE, "r", encoding="utf-8") as f:
                 raw = json.load(f)
             if isinstance(raw, list):
-                return [OptimizationRecord(**item) for item in raw]
+                records: List[OptimizationRecord] = []
+                for item in raw:
+                    if isinstance(item, dict):
+                        if "platform_id" not in item:
+                            legacy_mode = item.get("mode", "single")
+                            item["platform_id"] = (
+                                "x_thread" if legacy_mode == "thread" else "x_single"
+                            )
+                        records.append(OptimizationRecord(**item))
+                return records
     except Exception:
         pass
     return []
@@ -321,6 +377,7 @@ def load_optimization_history() -> List[OptimizationRecord]:
 def save_optimization_history(records: List[OptimizationRecord]) -> None:
     try:
         payload = [rec.model_dump() for rec in records[:MAX_OPTIMIZATION_HISTORY_ITEMS]]
+        os.makedirs(DATA_DIR, exist_ok=True)
         with open(OPTIMIZATION_HISTORY_FILE, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
     except Exception as e:
@@ -335,24 +392,14 @@ def add_optimization_record(
     return updated[:MAX_OPTIMIZATION_HISTORY_ITEMS]
 
 
-def format_tweet_for_display(tweet: str) -> str:
-    return tweet.strip()
-
-
-def calculate_tweet_length(tweet: str) -> int:
-    return tweet_effective_length(tweet)
-
-
 __all__ = [
     "get_dspy_adapter",
     "fetch_openrouter_models",
     "get_dspy_lm",
     "get_evaluator_lm",
     "initialize_dspy",
-    "save_categories",
-    "load_categories",
-    "load_thread_categories",
-    "save_thread_categories",
+    "load_all_platform_categories",
+    "save_all_platform_categories",
     "save_settings",
     "load_settings",
     "get_default_settings",
@@ -362,7 +409,7 @@ __all__ = [
     "load_optimization_history",
     "save_optimization_history",
     "add_optimization_record",
-    "format_tweet_for_display",
-    "calculate_tweet_length",
     "is_valid_tweet",
+    "tweet_effective_length",
+    "get_platform_profile",
 ]
