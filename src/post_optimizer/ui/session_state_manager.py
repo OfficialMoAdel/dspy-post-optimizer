@@ -1,5 +1,6 @@
 """
-Centralized session state management for DSPy Social Content Optimizer v8.
+Centralized session state management for DSPy Social Content Optimizer v9.
+Uses copy.deepcopy() for all defaults to prevent cross-session state leakage.
 """
 
 import copy
@@ -10,16 +11,19 @@ import streamlit as st
 from post_optimizer.constants import (
     DEFAULT_ACTIVE_PLATFORMS,
     DEFAULT_ADAPTER,
+    DEFAULT_ARABIC_DIALECT,
     DEFAULT_ENABLE_STREAMING,
     DEFAULT_EVALUATOR_MODEL,
     DEFAULT_FREE_MODELS_ONLY,
     DEFAULT_ITERATIONS,
     DEFAULT_LANGUAGE,
     DEFAULT_MODEL,
+    DEFAULT_OPTIMIZATION_STRATEGY,
     DEFAULT_PARALLEL_ANGLES,
     DEFAULT_PATIENCE,
     DEFAULT_PERSONA_ID,
     DEFAULT_PLATFORM_ID,
+    DEFAULT_STUDIO_MODE,
     DEFAULT_THREAD_LENGTH,
     DEFAULT_USE_CACHE,
     DEFAULT_USE_COMPILED_VOICE,
@@ -36,6 +40,10 @@ class SessionStateManager:
         "active_platforms": list(DEFAULT_ACTIVE_PLATFORMS),
         "persona_id": DEFAULT_PERSONA_ID,
         "language": DEFAULT_LANGUAGE,
+        "arabic_dialect": DEFAULT_ARABIC_DIALECT,
+        "studio_mode": DEFAULT_STUDIO_MODE,
+        "optimization_strategy": DEFAULT_OPTIMIZATION_STRATEGY,
+        "polish_draft": False,
         "platform_categories": {},
         "best_content": "",
         "candidate_content": "",
@@ -62,6 +70,8 @@ class SessionStateManager:
         "target_tweet_index": None,
         "run_token_usage": TokenUsage(),
         "parallel_candidates": [],
+        "selected_angle_index": 0,
+        "pairwise_matchups": [],
         "route_recommendation": None,
         "cascade_drafts": [],
         "cascade_usage": TokenUsage(),
@@ -72,10 +82,13 @@ class SessionStateManager:
         "optimizing_text": "",
         "main_text_input": "",
         "_pending_input": None,
+        "editing_anchor": False,
+        "show_copy_box": False,
         "history_selector": "",
         "run_seed": 0,
         "completion_message": "",
         "last_error": "",
+        "steer_notice": "",
         "gepa_custom_examples": "",
         "gepa_last_message": "",
     }
@@ -89,11 +102,11 @@ class SessionStateManager:
         settings: Dict[str, Any],
     ) -> None:
         if "platform_categories" not in st.session_state:
-            st.session_state.platform_categories = platform_categories
+            st.session_state.platform_categories = copy.deepcopy(platform_categories)
         if "input_history" not in st.session_state:
-            st.session_state.input_history = input_history
+            st.session_state.input_history = list(input_history)
         if "optimization_history" not in st.session_state:
-            st.session_state.optimization_history = optimization_history
+            st.session_state.optimization_history = list(optimization_history)
 
         setting_keys = [
             ("selected_model", DEFAULT_MODEL),
@@ -113,6 +126,9 @@ class SessionStateManager:
             ("active_platforms", list(DEFAULT_ACTIVE_PLATFORMS)),
             ("persona_id", DEFAULT_PERSONA_ID),
             ("language", DEFAULT_LANGUAGE),
+            ("arabic_dialect", DEFAULT_ARABIC_DIALECT),
+            ("studio_mode", DEFAULT_STUDIO_MODE),
+            ("optimization_strategy", DEFAULT_OPTIMIZATION_STRATEGY),
         ]
         skip_keys = {"platform_categories", "input_history", "optimization_history"}
         for key, fallback in setting_keys:
@@ -138,13 +154,18 @@ class SessionStateManager:
         st.session_state.target_tweet_index = None
         st.session_state.run_token_usage = TokenUsage()
         st.session_state.parallel_candidates = []
+        st.session_state.selected_angle_index = 0
+        st.session_state.pairwise_matchups = []
         st.session_state.route_recommendation = None
         st.session_state.cascade_drafts = []
         st.session_state.cascade_usage = TokenUsage()
         st.session_state.generator_inputs = {}
         st.session_state.evaluator_inputs = {}
+        st.session_state.editing_anchor = False
+        st.session_state.show_copy_box = False
         st.session_state.completion_message = ""
         st.session_state.last_error = ""
+        st.session_state.steer_notice = ""
         st.session_state.stop_requested = False
 
     @classmethod

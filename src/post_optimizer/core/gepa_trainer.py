@@ -158,13 +158,16 @@ def build_gepa_dataset(
     categories: Sequence[Union[CategoryConfig, str]],
     persona: Optional[PersonaPreset] = None,
     language: str = "auto",
+    arabic_dialect: str = "professional_modern",
     style_examples: Optional[List[str]] = None,
 ) -> List[dspy.Example]:
     prof: PlatformProfile = get_platform_profile(platform_id)
     active_persona = persona or get_persona_preset("tech_practitioner")
     cat_configs = normalize_categories(categories)
     formatted_cats = format_categories_for_prompt(cat_configs)
-    platform_ctx = build_platform_context_note(prof, active_persona, language=language)
+    platform_ctx = build_platform_context_note(
+        prof, active_persona, language=language, arabic_dialect=arabic_dialect
+    )
     style_text = format_style_examples(style_examples, platform_context=platform_ctx)
 
     raw_inputs: List[Tuple[str, str]] = []

@@ -43,6 +43,7 @@ from post_optimizer.models import (
     CategoryConfig,
     EvaluationResult,
     FailedAttempt,
+    ModelPricing,
     OptimizationStepResult,
     PlatformProfile,
     ThreadBeat,
@@ -88,6 +89,8 @@ class HillClimbingOptimizer:
         style_examples: Optional[List[str]] = None,
         run_seed: int = 0,
         enable_streaming: bool = True,
+        polish_draft: bool = False,
+        pricing_map: Optional[Dict[str, ModelPricing]] = None,
         on_status: Optional[Callable[[str], None]] = None,
         on_stream_chunk: Optional[Callable[[str], None]] = None,
     ):
@@ -105,6 +108,8 @@ class HillClimbingOptimizer:
         self.style_examples = style_examples or []
         self.run_seed = run_seed
         self.enable_streaming = enable_streaming
+        self.polish_draft = polish_draft
+        self.pricing_map = pricing_map
         self.on_status = on_status
         self.on_stream_chunk = on_stream_chunk
 
@@ -145,7 +150,10 @@ class HillClimbingOptimizer:
                 platform_context=self.platform_context,
             )
         usage = collect_lm_history_usage(
-            snap, self.evaluator_lm, fallback_usage=self.evaluator.last_usage
+            snap,
+            self.evaluator_lm,
+            fallback_usage=self.evaluator.last_usage,
+            pricing_map=self.pricing_map,
         )
         return res, usage
 
@@ -154,16 +162,13 @@ class HillClimbingOptimizer:
         failed_attempts: List[FailedAttempt] = []
         patience_counter = 0
 
-        # Score user draft as Baseline only if it already fits target platform constraints
+        # Score user draft as Baseline ONLY when user explicitly opted into "Polish existing draft"
         fits_platform = is_valid_tweet(
             initial_text,
             max_length=self.platform.max_chars,
             counts_urls_as_23=self.platform.counts_urls_as_23,
         )
-        # For long-form platforms (LinkedIn/FB/IG), if user pasted tiny raw notes (<120 chars), draft first instead of baseline
-        treat_as_baseline = fits_platform and (
-            self.platform.id == "x_single" or len(initial_text) >= 140
-        )
+        treat_as_baseline = self.polish_draft and fits_platform
 
         if treat_as_baseline:
             self._emit_status(
@@ -235,7 +240,9 @@ class HillClimbingOptimizer:
                     )
                     fb_usage = self.generator.last_usage
 
-            gen_usage = collect_lm_history_usage(snap, step_lm, fallback_usage=fb_usage)
+            gen_usage = collect_lm_history_usage(
+                snap, step_lm, fallback_usage=fb_usage, pricing_map=self.pricing_map
+            )
             first_val = PostValidator.validate_single(first_post, platform=self.platform)
             if not first_val.is_valid:
                 raise RuntimeError(
@@ -331,7 +338,7 @@ class HillClimbingOptimizer:
                         fb_usage = self.generator.last_usage
 
                 gen_usage = collect_lm_history_usage(
-                    snap, step_lm, fallback_usage=fb_usage
+                    snap, step_lm, fallback_usage=fb_usage, pricing_map=self.pricing_map
                 )
 
                 # Hard PostValidator gate before scoring or promoting candidate
@@ -446,6 +453,7 @@ class SurgicalThreadOptimizer:
         run_seed: int = 0,
         reserve_numbering: bool = True,
         enable_streaming: bool = True,
+        pricing_map: Optional[Dict[str, ModelPricing]] = None,
         on_status: Optional[Callable[[str], None]] = None,
         on_stream_chunk: Optional[Callable[[str], None]] = None,
     ):
@@ -470,6 +478,7 @@ class SurgicalThreadOptimizer:
             base_max_chars=self.platform.max_chars,
         )
         self.enable_streaming = enable_streaming
+        self.pricing_map = pricing_map
         self.on_status = on_status
         self.on_stream_chunk = on_stream_chunk
 
@@ -511,7 +520,10 @@ class SurgicalThreadOptimizer:
                 platform_context=self.platform_context,
             )
         usage = collect_lm_history_usage(
-            snap, self.evaluator_lm, fallback_usage=self.evaluator.last_usage
+            snap,
+            self.evaluator_lm,
+            fallback_usage=self.evaluator.last_usage,
+            pricing_map=self.pricing_map,
         )
         return res, usage
 
@@ -598,7 +610,9 @@ class SurgicalThreadOptimizer:
                         f"⚠️ Parallel hook exploration skipped ({e}); keeping drafted {label} #1."
                     )
 
-        step0_gen_usage = collect_lm_history_usage(snap0, step_lm)
+        step0_gen_usage = collect_lm_history_usage(
+            snap0, step_lm, pricing_map=self.pricing_map
+        )
 
         # Align beats length with best_thread while preserving hook/payoff roles
         if len(beats) > len(best_thread):
@@ -714,7 +728,10 @@ class SurgicalThreadOptimizer:
                         enable_streaming=self.enable_streaming,
                     )
                 ref_usage = collect_lm_history_usage(
-                    snap, step_lm, fallback_usage=self.refiner.last_usage
+                    snap,
+                    step_lm,
+                    fallback_usage=self.refiner.last_usage,
+                    pricing_map=self.pricing_map,
                 )
 
                 # Hard PostValidator gate before scoring or accepting refined slot

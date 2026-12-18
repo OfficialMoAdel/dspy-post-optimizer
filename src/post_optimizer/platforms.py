@@ -7,12 +7,17 @@ in both English and Arabic.
 from typing import Dict, List
 
 from post_optimizer.constants import (
-    DEFAULT_CATEGORIES,
+    DEFAULT_ARABIC_DIALECT,
     DEFAULT_PERSONA_ID,
     DEFAULT_PLATFORM_ID,
-    DEFAULT_THREAD_CATEGORIES,
 )
-from post_optimizer.models import CategoryConfig, PersonaPreset, PlatformProfile
+from post_optimizer.models import (
+    CategoryConfig,
+    DialectPreset,
+    PersonaPreset,
+    PlatformProfile,
+    SteeringPreset,
+)
 
 
 def _cats(raw: List[Dict[str, object]]) -> List[CategoryConfig]:
@@ -36,7 +41,30 @@ PLATFORM_PROFILES: Dict[str, PlatformProfile] = {
             "Write a single punchy X post strictly <= 280 characters (URLs count as 23 chars). "
             "Use short scannable lines with clean spacing, a sharp opening hook, and zero fluff or hashtags unless essential."
         ),
-        default_categories=_cats(DEFAULT_CATEGORIES),
+        default_categories=_cats(
+            [
+                {
+                    "name": "Engagement Potential",
+                    "description": "How likely users are to like, bookmark, repost, or reply",
+                    "weight": 1.5,
+                },
+                {
+                    "name": "Clarity & Readability",
+                    "description": "How crisp, scannable, and easy to understand the post is",
+                    "weight": 1.2,
+                },
+                {
+                    "name": "Human Voice & Authenticity",
+                    "description": "Sounds like a real person, free of generic AI phrasing and hype",
+                    "weight": 1.3,
+                },
+                {
+                    "name": "Relevance & Value",
+                    "description": "Delivers a concrete takeaway for the intended audience",
+                    "weight": 1.0,
+                },
+            ]
+        ),
     ),
     "x_thread": PlatformProfile(
         id="x_thread",
@@ -55,7 +83,30 @@ PLATFORM_PROFILES: Dict[str, PlatformProfile] = {
             "Write a cohesive X thread where Tweet 1 is an irresistible hook, each middle tweet covers ONE focused idea "
             "with an open loop pulling into the next tweet, and the last tweet delivers the payoff."
         ),
-        default_categories=_cats(DEFAULT_THREAD_CATEGORIES),
+        default_categories=_cats(
+            [
+                {
+                    "name": "Hook Strength",
+                    "description": "First item creates a clear curiosity gap or promise that compels reading",
+                    "weight": 2.0,
+                },
+                {
+                    "name": "Flow & Transitions",
+                    "description": "Each part naturally leads into the next with open loops and zero abrupt jumps",
+                    "weight": 1.5,
+                },
+                {
+                    "name": "Pacing & Density",
+                    "description": "One focused idea per part with no filler or AI clichés",
+                    "weight": 1.0,
+                },
+                {
+                    "name": "Payoff & Clarity",
+                    "description": "Final part delivers on the hook's promise with a clear takeaway",
+                    "weight": 1.0,
+                },
+            ]
+        ),
     ),
     "linkedin_post": PlatformProfile(
         id="linkedin_post",
@@ -273,6 +324,99 @@ PERSONA_PRESETS: Dict[str, PersonaPreset] = {
 }
 
 
+ARABIC_DIALECT_PRESETS: Dict[str, DialectPreset] = {
+    "professional_modern": DialectPreset(
+        id="professional_modern",
+        label="عربية مهنية سلسة (LinkedIn / X)",
+        description="Clean modern professional Arabic without stiff academic phrasing.",
+        guidance=(
+            "Use clean, crisp Modern Professional Arabic (عربية مهنية سلسة ومباشرة) suitable for LinkedIn and X. "
+            "Keep technical terms natural (English or familiar Arabic), avoid robotic translated clichés like 'في عالم اليوم المتسارع' or 'إطلاق العنان'."
+        ),
+    ),
+    "egyptian_colloquial": DialectPreset(
+        id="egyptian_colloquial",
+        label="عامية مصرية طبيعية (Facebook / IG)",
+        description="Warm, authentic everyday Egyptian Arabic for social feeds and local brands.",
+        guidance=(
+            "Write in natural, warm Egyptian Colloquial Arabic (عامية مصرية طبيعية قريبة من القارئ) as spoken by smart professionals or trusted local brands. "
+            "Avoid exaggerated slang or stiff MSA phrases; sound genuinely conversational."
+        ),
+    ),
+    "gulf_colloquial": DialectPreset(
+        id="gulf_colloquial",
+        label="خليجية طبيعية (Gulf Arabic)",
+        description="Natural Gulf colloquial tone suitable for GCC audiences.",
+        guidance=(
+            "Write in clean, approachable Gulf Arabic (لهجة خليجية طبيعية ومهذبة) that feels authentic and direct without forced expressions."
+        ),
+    ),
+    "formal_msa": DialectPreset(
+        id="formal_msa",
+        label="فصحى رسمية (Formal MSA)",
+        description="Polished Modern Standard Arabic for institutional or formal publishing.",
+        guidance=(
+            "Write in clear, accurate Formal Modern Standard Arabic (فصحى رسمية متزنة ودقيقة) with strong clarity and zero AI filler."
+        ),
+    ),
+}
+
+
+STEERING_PRESETS: Dict[str, SteeringPreset] = {
+    "shorter": SteeringPreset(
+        id="shorter",
+        label="✂️ 30% Shorter",
+        instruction=(
+            "Trim roughly 30% of the word count by cutting fluff, filler transitions, and repetition. "
+            "Preserve every core fact, concrete number, and the main takeaway."
+        ),
+    ),
+    "sharper_hook": SteeringPreset(
+        id="sharper_hook",
+        label="🔥 Sharper Hook",
+        instruction=(
+            "Rewrite the opening 1–2 lines to create an immediate scroll-stopping hook with a sharp contrast, "
+            "concrete tension, or bold observation. Keep the rest of the body aligned and factual."
+        ),
+    ),
+    "egyptian_arabic": SteeringPreset(
+        id="egyptian_arabic",
+        label="🇪🇬 Natural Egyptian Arabic",
+        instruction=(
+            "Rewrite the post in natural, warm Egyptian Colloquial Arabic (عامية مصرية طبيعية) "
+            "preserving all facts and keeping technical terms natural."
+        ),
+        force_language="ar",
+        force_dialect="egyptian_colloquial",
+    ),
+    "sales_cta": SteeringPreset(
+        id="sales_cta",
+        label="🎯 Add Sales / DM CTA",
+        instruction=(
+            "Strengthen the closing with a clear, friendly, non-spammy call-to-action inviting readers to "
+            "DM, comment for details, or take the next step while preserving all original facts."
+        ),
+    ),
+    "calmer": SteeringPreset(
+        id="calmer",
+        label="🧊 Calmer / Less Hype",
+        instruction=(
+            "Dial down hype, exclamation marks, and marketing buzzwords. Make the voice grounded, calm, "
+            "and matter-of-fact like an experienced practitioner."
+        ),
+    ),
+    "lock_hook": SteeringPreset(
+        id="lock_hook",
+        label="🔒 Lock First Line & Rewrite Body",
+        instruction=(
+            "Keep the exact opening first line (hook) completely unchanged and rewrite ONLY the body "
+            "below it so it flows seamlessly from the locked hook with sharper structure and payoff."
+        ),
+        lock_first_line=True,
+    ),
+}
+
+
 def get_platform_profile(platform_id: str) -> PlatformProfile:
     """Resolve platform_id (including legacy 'single'/'thread') to its PlatformProfile."""
     alias_map = {"single": "x_single", "thread": "x_thread"}
@@ -284,18 +428,37 @@ def get_persona_preset(persona_id: str) -> PersonaPreset:
     return PERSONA_PRESETS.get(persona_id, PERSONA_PRESETS[DEFAULT_PERSONA_ID])
 
 
+def get_arabic_dialect_preset(dialect_id: str) -> DialectPreset:
+    return ARABIC_DIALECT_PRESETS.get(
+        dialect_id, ARABIC_DIALECT_PRESETS[DEFAULT_ARABIC_DIALECT]
+    )
+
+
+def get_steering_preset(preset_id: str) -> SteeringPreset:
+    return STEERING_PRESETS[preset_id]
+
+
 def build_platform_context_note(
     platform: PlatformProfile,
     persona: PersonaPreset,
     language: str = "auto",
+    arabic_dialect: str = DEFAULT_ARABIC_DIALECT,
 ) -> str:
-    """Build concise, platform + persona + language guidance injected into style/prompt context."""
+    """Build concise platform + persona + language + Arabic dialect guidance injected into prompt context."""
+    dialect = get_arabic_dialect_preset(arabic_dialect)
     if language == "ar":
-        lang_rule = "Output Language: Write strictly in natural, fluent Arabic (العربية) appropriate for the platform."
+        lang_rule = (
+            f"Output Language: Write strictly in natural Arabic (العربية). "
+            f"Arabic Dialect Style ({dialect.label}): {dialect.guidance}"
+        )
     elif language == "en":
         lang_rule = "Output Language: Write strictly in natural, fluent English."
     else:
-        lang_rule = "Output Language: Strictly match the language of input_text (if Arabic -> write in Arabic; if English -> write in English)."
+        lang_rule = (
+            "Output Language: Strictly match the language of input_text "
+            "(if Arabic -> write in Arabic; if English -> write in English). "
+            f"When writing in Arabic, use {dialect.label}: {dialect.guidance}"
+        )
 
     fold_line = (
         f"Above-the-Fold Rule: Keep the opening hook <= {platform.hook_fold_chars} characters before the first line break."

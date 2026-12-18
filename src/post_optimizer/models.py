@@ -10,14 +10,23 @@ from pydantic import BaseModel, Field, field_validator
 from post_optimizer.constants import MAX_SCORE, MIN_SCORE
 
 
+class ModelPricing(BaseModel):
+    """Per-token USD pricing from OpenRouter catalog."""
+
+    prompt_per_token: float = 0.0
+    completion_per_token: float = 0.0
+    is_free: bool = False
+
+
 class TokenUsage(BaseModel):
-    """Aggregated LM token consumption from LM history / DSPy track_usage."""
+    """Aggregated LM token consumption and USD cost from isolated LM history / track_usage."""
 
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
     calls: int = 0
     cached_calls: int = 0
+    cost_usd: float = 0.0
 
     def __add__(self, other: "TokenUsage") -> "TokenUsage":
         if not isinstance(other, TokenUsage):
@@ -28,12 +37,18 @@ class TokenUsage(BaseModel):
             total_tokens=self.total_tokens + other.total_tokens,
             calls=self.calls + other.calls,
             cached_calls=self.cached_calls + other.cached_calls,
+            cost_usd=round(self.cost_usd + other.cost_usd, 8),
         )
 
     def formatted_summary(self) -> str:
         base = f"{self.total_tokens:,} ({self.prompt_tokens:,} in / {self.completion_tokens:,} out)"
+        extras: List[str] = []
+        if self.cost_usd > 0:
+            extras.append(f"${self.cost_usd:.4f}")
         if self.cached_calls > 0:
-            return f"{base} • {self.cached_calls} cached"
+            extras.append(f"{self.cached_calls} cached")
+        if extras:
+            return f"{base} • " + " • ".join(extras)
         return base
 
 
@@ -95,6 +110,57 @@ class PersonaPreset(BaseModel):
     description: str
     voice_guidance: str
     cta_style: str
+
+
+class DialectPreset(BaseModel):
+    """Granular Arabic dialect preset injected when generating Arabic output."""
+
+    id: str
+    label: str
+    description: str
+    guidance: str
+
+
+class SteeringPreset(BaseModel):
+    """One-click surgical steering control applied to an existing winning post."""
+
+    id: str
+    label: str
+    instruction: str
+    lock_first_line: bool = False
+    force_language: Optional[str] = None
+    force_dialect: Optional[str] = None
+
+
+class PairwiseMatchup(BaseModel):
+    """Record of one head-to-head pairwise comparison between two candidates."""
+
+    candidate_a_label: str
+    candidate_b_label: str
+    winner: Literal["A", "B"]
+    reasoning: str
+
+
+class PairwiseRunResult(BaseModel):
+    """Output of the Fast 3-Angle -> Hard Gate -> Pairwise Tournament workflow."""
+
+    best_content: str
+    winner_index: int = 0
+    candidates: List[Dict[str, str]] = Field(default_factory=list)
+    matchups: List[PairwiseMatchup] = Field(default_factory=list)
+    evaluation: Optional["EvaluationResult"] = None
+    usage: TokenUsage = Field(default_factory=TokenUsage)
+    generator_inputs: Dict[str, Any] = Field(default_factory=dict)
+    evaluator_inputs: Dict[str, Any] = Field(default_factory=dict)
+
+
+class SteerResult(BaseModel):
+    """Output of a single surgical steering pass (including deterministic Lock Hook)."""
+
+    content: str
+    instruction_applied: str
+    locked_prefix: str = ""
+    usage: TokenUsage = Field(default_factory=TokenUsage)
 
 
 class RouteRecommendation(BaseModel):
@@ -256,5 +322,6 @@ class OptimizationRecord(BaseModel):
     evaluator_model: str
     categories: List[str]
     total_tokens: int = 0
+    cost_usd: float = 0.0
     adapter_used: str = "xml"
     used_compiled_voice: bool = False

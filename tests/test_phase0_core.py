@@ -547,6 +547,7 @@ def test_hill_climbing_hard_gate_non_overlapping_rollouts_and_fatal_stop() -> No
         patience=5,
         run_seed=2,
         enable_streaming=False,
+        polish_draft=True,
     )
 
     steps = list(opt.optimize("Initial valid tweet under 280 chars."))

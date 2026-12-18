@@ -45,7 +45,7 @@ PROFILE_FILENAMES: Dict[str, str] = {
     "thread": "x_thread_voice.json",
 }
 
-# Default Active Platforms & Persona
+# Default Active Platforms, Persona, Language, Dialect & Studio Mode
 DEFAULT_PLATFORM_ID = "x_single"
 DEFAULT_ACTIVE_PLATFORMS: List[str] = [
     "x_single",
@@ -57,6 +57,9 @@ DEFAULT_ACTIVE_PLATFORMS: List[str] = [
 ]
 DEFAULT_PERSONA_ID = "tech_practitioner"
 DEFAULT_LANGUAGE = "auto"
+DEFAULT_ARABIC_DIALECT = "professional_modern"
+DEFAULT_STUDIO_MODE = "creator"
+DEFAULT_OPTIMIZATION_STRATEGY = "pairwise"
 
 LANGUAGE_OPTIONS: Dict[str, str] = {
     "🌐 Auto (Match Input Language)": "auto",
@@ -153,62 +156,15 @@ AI_PREAMBLE_PREFIXES: List[str] = [
     "بالتأكيد، إليك",
 ]
 
-# Legacy Default Weighted Evaluation Categories (X Single & Thread)
-DEFAULT_CATEGORIES: List[Dict[str, object]] = [
-    {
-        "name": "Engagement Potential",
-        "description": "How likely users are to like, bookmark, repost, or reply",
-        "weight": 1.5,
-    },
-    {
-        "name": "Clarity & Readability",
-        "description": "How crisp, scannable, and easy to understand the post is",
-        "weight": 1.2,
-    },
-    {
-        "name": "Human Voice & Authenticity",
-        "description": "Sounds like a real person, free of generic AI phrasing and hype",
-        "weight": 1.3,
-    },
-    {
-        "name": "Relevance & Value",
-        "description": "Delivers a concrete takeaway for the intended audience",
-        "weight": 1.0,
-    },
-]
-
-DEFAULT_THREAD_CATEGORIES: List[Dict[str, object]] = [
-    {
-        "name": "Hook Strength",
-        "description": "First item creates a clear curiosity gap or promise that compels reading",
-        "weight": 2.0,
-    },
-    {
-        "name": "Flow & Transitions",
-        "description": "Each part naturally leads into the next with open loops and zero abrupt jumps",
-        "weight": 1.5,
-    },
-    {
-        "name": "Pacing & Density",
-        "description": "One focused idea per part with no filler or AI clichés",
-        "weight": 1.0,
-    },
-    {
-        "name": "Payoff & Clarity",
-        "description": "Final part delivers on the hook's promise with a clear takeaway",
-        "weight": 1.0,
-    },
-]
-
-# UI Theme Colors
-COLOR_PRIMARY = "#ff0000"
-COLOR_BACKGROUND_DARK = "#1a1a1a"
-COLOR_SUCCESS = "#00ff00"
-COLOR_FAILURE = "#ff0000"
-COLOR_NEUTRAL = "#ffffff"
+# Semantic UI Theme Colors (Light & Dark harmonious)
+COLOR_PRIMARY = "#2563EB"
+COLOR_BACKGROUND_DARK = "var(--secondary-background-color)"
+COLOR_SUCCESS = "#15803D"
+COLOR_FAILURE = "#DC2626"
+COLOR_NEUTRAL = "var(--text-color)"
 
 # UI Configuration
-PAGE_TITLE = "DSPy Social Content Optimizer v8"
+PAGE_TITLE = "Content Studio — DSPy Social Optimizer v9"
 PAGE_LAYOUT = "wide"
 HISTORY_RECENT_INDICATOR = "🕐 "
 HISTORY_RECENT_COUNT = 3

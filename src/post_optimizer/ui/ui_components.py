@@ -1,13 +1,11 @@
 """
-Modular Streamlit UI components for DSPy Social Content Optimizer v8.
-Includes:
-- RTL/Arabic auto-direction for output cards
-- Smart Content Router recommendation banner
-- Any-to-Any Parallel Cascade repurposing bar with per-platform "🔥 Deep Optimize"
-- Multi-platform GEPA Voice Trainer tab with validation stats
+Modular Streamlit UI components for Content Studio v9.
+Designed with editorial restraint, Light/Dark theme harmony, bilingual EN/AR typography,
+visual fold-line previews, inline editing, surgical steering chips, and clean tabbed inspection.
 """
 
 import html
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import pandas as pd
@@ -17,10 +15,8 @@ from post_optimizer.constants import (
     CATEGORY_DISPLAY_MAX_LENGTH,
     CATEGORY_IMPROVEMENT_MAX_LENGTH,
     CHART_HEIGHT,
-    COLOR_BACKGROUND_DARK,
     COLOR_FAILURE,
     COLOR_NEUTRAL,
-    COLOR_PRIMARY,
     COLOR_SUCCESS,
     GEPA_DEFAULT_BUDGET,
     GEPA_MAX_BUDGET,
@@ -33,7 +29,6 @@ from post_optimizer.core.gepa_trainer import (
     build_gepa_dataset,
     compile_voice_with_gepa,
     delete_compiled_profile,
-    get_profile_info,
     is_gepa_available,
 )
 from post_optimizer.helpers import (
@@ -45,107 +40,277 @@ from post_optimizer.helpers import (
     thread_tweet_max_length,
     truncate_category_display,
 )
+from post_optimizer.lm_factory import get_dspy_adapter
 from post_optimizer.models import (
     CascadeDraft,
     CategoryConfig,
     EvaluationResult,
     OptimizationRecord,
+    PairwiseMatchup,
     PersonaPreset,
     PlatformProfile,
     RouteRecommendation,
     TokenUsage,
 )
-from post_optimizer.platforms import get_platform_profile
+from post_optimizer.platforms import STEERING_PRESETS, get_platform_profile
+from post_optimizer.ui.cache import (
+    cached_get_profile_info,
+    get_cached_dspy_lm,
+    get_cached_evaluator_lm,
+)
+from post_optimizer.utils import save_all_platform_categories
 
 
 def render_custom_css() -> None:
+    """Inject editorial Light/Dark-harmonious CSS with strict 3-size body scale & bilingual fonts."""
     st.markdown(
-        f"""
+        """
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
         <style>
-            .main-header {{
-                color: {COLOR_PRIMARY};
-                text-align: center;
-                font-size: 2.2rem;
-                font-weight: bold;
-                margin-bottom: 1rem;
-            }}
-            .category-item {{
-                background-color: {COLOR_BACKGROUND_DARK};
-                padding: 0.75rem 1rem;
-                margin: 0.4rem 0;
-                border-left: 3px solid {COLOR_PRIMARY};
-                border-radius: 5px;
-            }}
-            .iteration-info {{
-                background-color: {COLOR_BACKGROUND_DARK};
-                padding: 1rem;
-                border-radius: 5px;
-                margin: 0.75rem 0;
-            }}
-            .best-tweet-container {{
-                background-color: {COLOR_BACKGROUND_DARK};
-                padding: 1.25rem;
-                border-left: 4px solid {COLOR_PRIMARY};
-                border-radius: 6px;
-                margin: 0.5rem 0;
+            :root {
+                --studio-accent: #2563EB;
+                --studio-accent-soft: color-mix(in srgb, #2563EB 10%, transparent);
+                --studio-border: color-mix(in srgb, var(--text-color) 13%, transparent);
+                --studio-surface: var(--secondary-background-color);
+                --studio-muted: color-mix(in srgb, var(--text-color) 64%, transparent);
+                --studio-ok: #15803D;
+                --studio-warn: #D97706;
+                --studio-err: #DC2626;
+                --text-heading: 1.125rem;
+                --text-body: 0.96875rem;
+                --text-sm: 0.84375rem;
+                --studio-font: "Plus Jakarta Sans", "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, sans-serif;
+            }
+
+            html, body, .stApp {
+                font-family: var(--studio-font);
+            }
+
+            .stApp :where(h1, h2, h3, h4, h5, h6, p, li, label, input, textarea, button, select) {
+                font-family: var(--studio-font);
+            }
+
+            [data-testid="stIconMaterial"],
+            .material-symbols-rounded,
+            .material-icons {
+                font-family: "Material Symbols Rounded", "Material Icons" !important;
+            }
+
+            .block-container {
+                padding-top: 1.75rem;
+                padding-bottom: 3rem;
+                max-width: 1180px;
+            }
+
+            .studio-masthead {
+                display: flex;
+                align-items: baseline;
+                justify-content: space-between;
+                flex-wrap: wrap;
+                gap: 0.5rem 1.25rem;
+                padding-bottom: 0.9rem;
+                margin-bottom: 1.15rem;
+                border-bottom: 1px solid var(--studio-border);
+            }
+            .studio-title {
+                margin: 0;
+                font-size: 1.75rem;
+                font-weight: 700;
+                letter-spacing: -0.03em;
+                line-height: 1.15;
+                color: var(--text-color);
+            }
+            .studio-subtitle {
+                margin: 0;
+                font-size: var(--text-sm);
+                color: var(--studio-muted);
+                line-height: 1.4;
+            }
+
+            .studio-meta-row {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                flex-wrap: wrap;
+                gap: 0.5rem;
+                font-size: var(--text-sm);
+                color: var(--studio-muted);
+                font-variant-numeric: tabular-nums;
+                margin-bottom: 0.6rem;
+            }
+
+            .post-canvas {
+                background-color: var(--studio-surface);
+                border: 1px solid var(--studio-border);
+                border-left: 3px solid var(--studio-accent);
+                border-radius: 10px;
+                padding: 1.35rem 1.5rem;
+                margin: 0.5rem 0 0.85rem 0;
+                transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+            }
+            .post-body {
+                font-size: var(--text-body);
+                line-height: 1.68;
+                color: var(--text-color);
                 white-space: pre-wrap;
-                line-height: 1.6;
-            }}
-            .thread-card {{
-                background-color: {COLOR_BACKGROUND_DARK};
-                padding: 1rem 1.2rem;
-                border-left: 4px solid {COLOR_PRIMARY};
-                border-radius: 6px;
-                margin: 0.6rem 0;
-                white-space: pre-wrap;
-                line-height: 1.55;
-            }}
-            .thread-card-target {{
-                border-left: 4px solid #ffaa00 !important;
-            }}
-            .cascade-card {{
-                background-color: #161616;
-                padding: 1rem 1.2rem;
-                border-left: 4px solid #2196f3;
-                border-radius: 6px;
-                margin: 0.5rem 0;
-                white-space: pre-wrap;
-                line-height: 1.55;
-            }}
-            .rtl-box {{
+                max-width: 68ch;
+                margin: 0;
+            }
+            .post-body-rtl {
                 direction: rtl;
                 text-align: right;
-            }}
-            .char-ok {{ color: #4caf50; font-weight: 600; font-size: 0.85rem; }}
-            .char-warn {{ color: #ff9800; font-weight: 600; font-size: 0.85rem; }}
-            .char-over {{ color: #f44336; font-weight: 700; font-size: 0.85rem; }}
-            .diff-box {{
-                background-color: #141414;
-                padding: 1rem;
-                border-radius: 6px;
-                line-height: 1.7;
+                margin-left: auto;
+            }
+
+            .fold-divider {
+                display: flex;
+                align-items: center;
+                gap: 0.65rem;
+                margin: 0.85rem 0;
+                font-size: var(--text-sm);
+                font-weight: 500;
+                color: var(--studio-warn);
+                font-variant-numeric: tabular-nums;
+                user-select: none;
+            }
+            .fold-divider::before,
+            .fold-divider::after {
+                content: "";
+                flex: 1;
+                height: 1px;
+                border-top: 1px dashed color-mix(in srgb, #D97706 55%, transparent);
+            }
+            .post-below-fold {
+                opacity: 0.88;
+            }
+
+            .thread-card {
+                background-color: var(--studio-surface);
+                border: 1px solid var(--studio-border);
+                border-left: 3px solid var(--studio-accent);
+                border-radius: 8px;
+                padding: 1.05rem 1.25rem;
+                margin: 0.6rem 0;
+                transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+            }
+            .thread-card-target {
+                border-left-color: var(--studio-warn);
+            }
+
+            .cascade-card {
+                background-color: var(--studio-surface);
+                border: 1px solid var(--studio-border);
+                border-radius: 8px;
+                padding: 1.05rem 1.25rem;
+                margin: 0.5rem 0;
+                font-size: var(--text-body);
+                line-height: 1.62;
                 white-space: pre-wrap;
-            }}
-            .diff-del {{
-                background-color: rgba(255, 60, 60, 0.25);
+                color: var(--text-color);
+            }
+
+            .category-item {
+                background-color: var(--studio-surface);
+                border: 1px solid var(--studio-border);
+                border-left: 3px solid var(--studio-accent);
+                padding: 0.65rem 0.9rem;
+                margin: 0.4rem 0;
+                border-radius: 6px;
+                font-size: var(--text-sm);
+                line-height: 1.45;
+                color: var(--text-color);
+            }
+
+            .rtl-box {
+                direction: rtl;
+                text-align: right;
+            }
+
+            .char-ok {
+                color: var(--studio-ok);
+                font-weight: 600;
+                font-size: var(--text-sm);
+                font-variant-numeric: tabular-nums;
+            }
+            .char-warn {
+                color: var(--studio-warn);
+                font-weight: 600;
+                font-size: var(--text-sm);
+                font-variant-numeric: tabular-nums;
+            }
+            .char-over {
+                color: var(--studio-err);
+                font-weight: 700;
+                font-size: var(--text-sm);
+                font-variant-numeric: tabular-nums;
+            }
+
+            .diff-box {
+                background-color: var(--studio-surface);
+                border: 1px solid var(--studio-border);
+                padding: 1.15rem 1.35rem;
+                border-radius: 8px;
+                font-size: var(--text-body);
+                line-height: 1.72;
+                white-space: pre-wrap;
+                color: var(--text-color);
+            }
+            .diff-del {
+                background-color: color-mix(in srgb, #DC2626 18%, transparent);
                 text-decoration: line-through;
                 padding: 0 3px;
                 border-radius: 3px;
-            }}
-            .diff-add {{
-                background-color: rgba(0, 220, 100, 0.25);
+            }
+            .diff-add {
+                background-color: color-mix(in srgb, #15803D 18%, transparent);
                 padding: 0 3px;
                 border-radius: 3px;
-            }}
+            }
+
+            .telemetry-strip {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 1.25rem;
+                padding: 0.7rem 1rem;
+                background-color: var(--studio-surface);
+                border: 1px solid var(--studio-border);
+                border-radius: 8px;
+                font-size: var(--text-sm);
+                font-variant-numeric: tabular-nums;
+                color: var(--text-color);
+                margin-bottom: 0.75rem;
+            }
+            .telemetry-item strong {
+                color: var(--studio-muted);
+                font-weight: 500;
+                margin-right: 0.3rem;
+            }
+
+            @media (prefers-reduced-motion: reduce) {
+                .post-canvas, .thread-card {
+                    transition: none;
+                }
+            }
         </style>
         """,
         unsafe_allow_html=True,
     )
 
 
-def render_main_header() -> None:
+def render_main_header(studio_mode: str = "creator") -> None:
+    """Compact architectural masthead opening directly into the live workspace."""
+    mode_desc = (
+        "Platform-native drafting, inline editing, and instant repurposing for English and Arabic."
+        if studio_mode == "creator"
+        else "DSPy Lab Mode active: full model, adapter, rubric, and telemetry controls enabled."
+    )
     st.markdown(
-        '<h1 class="main-header">DSPy Social Content Optimizer v8</h1>',
+        f'<header class="studio-masthead">'
+        f'<h1 class="studio-title">Content Studio</h1>'
+        f'<p class="studio-subtitle">{html.escape(mode_desc)}</p>'
+        f"</header>",
         unsafe_allow_html=True,
     )
 
@@ -165,23 +330,38 @@ def _char_badge(
     if platform.hook_fold_chars and platform.kind == "single":
         first_line_len = len(text.split("\n", 1)[0].strip())
         fold_ok = first_line_len <= platform.hook_fold_chars
-        fold_color = "#4caf50" if fold_ok else "#ff9800"
-        fold_note = f' &nbsp;|&nbsp; <span style="color:{fold_color};font-size:0.8rem;">Hook: {first_line_len}/{platform.hook_fold_chars} fold</span>'
+        fold_cls = "char-ok" if fold_ok else "char-warn"
+        fold_note = (
+            f' &nbsp;&middot;&nbsp; <span class="{fold_cls}">'
+            f"Hook {first_line_len}/{platform.hook_fold_chars} before fold</span>"
+        )
     return f'<span class="{css}">{eff}/{budget} chars</span>{fold_note}'
 
 
-def render_category_management(platform: PlatformProfile) -> None:
-    from post_optimizer.utils import save_all_platform_categories
+def split_at_fold_line(text: str, fold_chars: Optional[int]) -> Tuple[str, str]:
+    """
+    Split a single-post text at the platform's visual '...see more' cutoff so creators
+    immediately see what readers see above the fold.
+    """
+    if not fold_chars or len(text) <= fold_chars:
+        return text, ""
+    # Prefer snapping cleanly to a line break or word boundary near fold_chars
+    slice_head = text[:fold_chars]
+    last_space = max(slice_head.rfind("\n"), slice_head.rfind(" "))
+    cut = last_space if last_space > int(fold_chars * 0.55) else fold_chars
+    return text[:cut].rstrip(), text[cut:].lstrip()
 
+
+def render_category_management(platform: PlatformProfile) -> None:
     all_cats: Dict[str, List[CategoryConfig]] = st.session_state.platform_categories
     categories: List[CategoryConfig] = all_cats.setdefault(
         platform.id,
         [CategoryConfig(**c.model_dump()) for c in platform.default_categories],
     )
 
-    st.subheader(f"{platform.icon} {platform.item_label} Categories")
+    st.subheader(f"{platform.item_label} rubric")
 
-    with st.expander("➕ Add Weighted Category"):
+    with st.expander("Add weighted category"):
         cat_name = st.text_input(
             "Name",
             placeholder="e.g., Above-the-Fold Hook",
@@ -189,7 +369,7 @@ def render_category_management(platform: PlatformProfile) -> None:
         )
         cat_desc = st.text_area(
             "Description",
-            placeholder="What should the evaluator reward or penalize?",
+            placeholder="What should the judge reward or penalize?",
             key=f"new_cat_desc_{platform.id}",
         )
         cat_weight = st.slider(
@@ -200,7 +380,7 @@ def render_category_management(platform: PlatformProfile) -> None:
             step=0.1,
             key=f"new_cat_weight_{platform.id}",
         )
-        if st.button("Add Category", key=f"add_cat_btn_{platform.id}"):
+        if st.button("Add category", key=f"add_cat_btn_{platform.id}"):
             if cat_name.strip():
                 categories.append(
                     CategoryConfig(
@@ -229,7 +409,7 @@ def render_category_management(platform: PlatformProfile) -> None:
                     save_all_platform_categories(all_cats)
                     st.rerun()
     else:
-        st.warning("Add at least one category to enable optimization.")
+        st.warning("Add at least one category to enable generation.")
 
 
 def render_route_recommendation(rec: Optional[RouteRecommendation]) -> Optional[str]:
@@ -244,8 +424,8 @@ def render_route_recommendation(rec: Optional[RouteRecommendation]) -> Optional[
 
     with st.container(border=True):
         st.markdown(
-            f"**🧭 Smart Route Suggestion:** Start with **{anchor_prof.name}** "
-            f"→ then Cascade to **{cascade_str}**"
+            f"**Smart Route suggestion:** Start with **{anchor_prof.name}**, "
+            f"then repurpose to **{cascade_str}**"
         )
         if rec.reasoning:
             rtl_cls = "rtl-box" if is_rtl_text(rec.reasoning) else ""
@@ -257,7 +437,7 @@ def render_route_recommendation(rec: Optional[RouteRecommendation]) -> Optional[
         c1, c2 = st.columns([2, 1])
         with c1:
             if st.button(
-                f"✅ Switch Anchor to {anchor_prof.short_label}",
+                f"Switch Anchor to {anchor_prof.short_label}",
                 key="apply_route_anchor",
                 width="stretch",
             ):
@@ -269,81 +449,213 @@ def render_route_recommendation(rec: Optional[RouteRecommendation]) -> Optional[
     return None
 
 
-def render_best_output_display(
+def render_preview_workspace(
     best_content: Union[str, List[str]],
     platform: PlatformProfile,
-    original_text: str = "",
     add_numbering: bool = True,
     target_tweet_index: Optional[int] = None,
-) -> None:
-    if platform.kind == "multi":
-        st.subheader(f"Current Best {platform.short_label}")
-        if isinstance(best_content, list) and best_content:
-            budget = thread_tweet_max_length(
-                reserve_numbering=add_numbering and platform.id == "x_thread",
-                base_max_chars=platform.max_chars,
-            )
-            total = len(best_content)
-            for idx, part in enumerate(best_content):
-                is_target = target_tweet_index == idx
-                card_cls = (
-                    "thread-card thread-card-target" if is_target else "thread-card"
-                )
-                rtl_cls = " rtl-box" if is_rtl_text(part) else ""
-                label = f"{platform.item_label} {idx + 1}/{total}" + (
-                    " — 🎯 Last Refined" if is_target else ""
-                )
-                st.markdown(
-                    f'<div class="{card_cls}">'
-                    f'<div style="display:flex;justify-content:space-between;margin-bottom:0.4rem;">'
-                    f"<strong>{label}</strong>{_char_badge(part, platform, custom_budget=budget)}</div>"
-                    f'<div class="{rtl_cls}">{html.escape(part)}</div>'
-                    f"</div>",
-                    unsafe_allow_html=True,
-                )
+    parallel_candidates: Optional[List[Dict[str, str]]] = None,
+    selected_angle_index: int = 0,
+    steer_disabled: bool = False,
+) -> Tuple[Optional[Union[str, List[str]]], Optional[int], Optional[str]]:
+    """
+    Render the main Preview tab:
+    - Native preview card with visual '...see more' fold divider (LinkedIn 210 / IG 125 / FB 240)
+    - Top-level 1-click Copy panel & Inline Edit & Save (feeds directly into Cascade)
+    - Angle switcher when Pairwise 3-Angle produced multiple valid drafts
+    - 1-click Steering Chips bar (including deterministic Lock Hook) for single posts
 
-            with st.expander(f"📋 Copy Full {platform.name}", expanded=False):
-                item_prefix = "Slide" if platform.id == "instagram_carousel" else ""
-                st.code(
-                    format_thread_for_export(
-                        best_content,
-                        add_numbering=add_numbering,
-                        item_label=item_prefix,
-                    ),
-                    language=None,
-                )
-        else:
-            st.info(
-                f"No optimized {platform.name} yet. Enter your idea above and click **Optimize**."
+    Returns:
+      (edited_content_if_saved, new_angle_index_if_switched, steering_preset_id_if_clicked)
+    """
+    saved_edit: Optional[Union[str, List[str]]] = None
+    switched_angle_idx: Optional[int] = None
+    triggered_steer_id: Optional[str] = None
+
+    has_content = (
+        bool(best_content)
+        if isinstance(best_content, list)
+        else bool(str(best_content or "").strip())
+    )
+    if not has_content:
+        st.info(
+            f"Enter your notes above and click Generate to draft your {platform.name}."
+        )
+        return None, None, None
+
+    # Top action bar: Angle switcher (if multiple valid angles) + Copy + Edit
+    valid_angles = [
+        c for c in (parallel_candidates or []) if c.get("draft") and c.get("valid", "yes") == "yes"
+    ]
+    if platform.kind == "single" and len(valid_angles) > 1:
+        angle_labels = [
+            f"{idx + 1}. {c.get('angle', f'Angle {idx + 1}')}"
+            for idx, c in enumerate(valid_angles)
+        ]
+        safe_idx = min(selected_angle_index, len(angle_labels) - 1)
+        picked_label = st.radio(
+            "Explore generated angles",
+            options=angle_labels,
+            index=safe_idx,
+            horizontal=True,
+            key="angle_switcher_radio",
+        )
+        picked_idx = angle_labels.index(picked_label)
+        if picked_idx != safe_idx:
+            switched_angle_idx = picked_idx
+
+    # Action bar right above the preview card (top-level Copy & Inline Edit)
+    h_left, h_copy, h_edit = st.columns([3.2, 1.1, 1.1])
+    with h_left:
+        st.markdown(f"### {platform.short_label} preview")
+    with h_copy:
+        if st.button(
+            "📋 Copy post" if not st.session_state.get("show_copy_box") else "Hide copy",
+            key="toggle_copy_box_btn",
+            width="stretch",
+        ):
+            st.session_state.show_copy_box = not st.session_state.get(
+                "show_copy_box", False
             )
-    else:
-        st.subheader(f"Current Best {platform.short_label}")
-        if isinstance(best_content, str) and best_content.strip():
-            rtl_cls = " rtl-box" if is_rtl_text(best_content) else ""
+            st.rerun()
+    with h_edit:
+        if st.button(
+            "✏️ Edit & save" if not st.session_state.get("editing_anchor") else "Cancel edit",
+            key="toggle_edit_anchor_btn",
+            width="stretch",
+        ):
+            st.session_state.editing_anchor = not st.session_state.get(
+                "editing_anchor", False
+            )
+            st.rerun()
+
+    # Top-level Copy block (immediately visible on 1 click, not buried at the bottom)
+    if st.session_state.get("show_copy_box"):
+        if platform.kind == "multi" and isinstance(best_content, list):
+            item_prefix = "Slide" if platform.id == "instagram_carousel" else ""
+            copy_text = format_thread_for_export(
+                best_content, add_numbering=add_numbering, item_label=item_prefix
+            )
+        else:
+            copy_text = str(best_content)
+        st.code(copy_text, language=None)
+
+    # Inline Editor Mode
+    if st.session_state.get("editing_anchor"):
+        if platform.kind == "multi" and isinstance(best_content, list):
+            st.caption(
+                "Edit any part below. Saved changes immediately become the source of truth for Cascade."
+            )
+            edited_parts: List[str] = []
+            for idx, part in enumerate(best_content):
+                val = st.text_area(
+                    f"{platform.item_label} {idx + 1}/{len(best_content)}",
+                    value=part,
+                    height=110,
+                    key=f"inline_edit_part_{platform.id}_{idx}",
+                )
+                edited_parts.append(val.strip())
+            if st.button("Save changes", type="primary", key="save_inline_multi_btn"):
+                cleaned = [p for p in edited_parts if p]
+                if cleaned:
+                    saved_edit = cleaned
+        else:
+            st.caption(
+                "Edit directly below. Saved changes immediately become the source of truth for Cascade and Diff."
+            )
+            edited_str = st.text_area(
+                f"Edit {platform.item_label}",
+                value=str(best_content),
+                height=240,
+                key=f"inline_edit_single_{platform.id}",
+            )
+            if st.button("Save changes", type="primary", key="save_inline_single_btn"):
+                if edited_str.strip():
+                    saved_edit = edited_str.strip()
+        return saved_edit, switched_angle_idx, None
+
+    # Rendered Native Preview (Multi-Part vs Single with Fold Line)
+    if platform.kind == "multi" and isinstance(best_content, list):
+        budget = thread_tweet_max_length(
+            reserve_numbering=add_numbering and platform.id == "x_thread",
+            base_max_chars=platform.max_chars,
+        )
+        total = len(best_content)
+        for idx, part in enumerate(best_content):
+            is_target = target_tweet_index == idx
+            card_cls = "thread-card thread-card-target" if is_target else "thread-card"
+            rtl_cls = " post-body-rtl" if is_rtl_text(part) else ""
+            label = f"{platform.item_label} {idx + 1}/{total}" + (
+                " (last refined)" if is_target else ""
+            )
             st.markdown(
-                f'<div class="best-tweet-container">'
-                f'<div style="text-align:right;margin-bottom:0.4rem;">{_char_badge(best_content, platform)}</div>'
-                f'<div class="{rtl_cls}">{html.escape(best_content)}</div>'
+                f'<div class="{card_cls}">'
+                f'<div class="studio-meta-row"><strong>{html.escape(label)}</strong>'
+                f'{_char_badge(part, platform, custom_budget=budget)}</div>'
+                f'<p class="post-body{rtl_cls}">{html.escape(part)}</p>'
                 f"</div>",
                 unsafe_allow_html=True,
             )
-            with st.expander(f"📋 Copy {platform.item_label}", expanded=False):
-                st.code(best_content, language=None)
+    else:
+        text = str(best_content)
+        rtl_cls = " post-body-rtl" if is_rtl_text(text) else ""
+        above_fold, below_fold = split_at_fold_line(text, platform.hook_fold_chars)
 
-            if original_text.strip() and original_text.strip() != best_content.strip():
-                with st.expander("🔍 Diff vs Original Draft", expanded=False):
-                    diff_html = render_word_diff_html(
-                        original_text.strip(), best_content.strip()
-                    )
-                    diff_rtl = " rtl-box" if is_rtl_text(best_content) else ""
-                    st.markdown(
-                        f'<div class="diff-box{diff_rtl}">{diff_html}</div>',
-                        unsafe_allow_html=True,
-                    )
-        else:
-            st.info(
-                f"No optimized {platform.name} yet. Enter your idea above and click **Optimize**."
+        if below_fold and platform.hook_fold_chars:
+            fold_label = (
+                f"··· see more ({platform.hook_fold_chars}-char mobile fold)"
+                if platform.id == "linkedin_post"
+                else f"··· more ({platform.hook_fold_chars}-char fold)"
             )
+            body_html = (
+                f'<p class="post-body{rtl_cls}">{html.escape(above_fold)}</p>'
+                f'<div class="fold-divider">{html.escape(fold_label)}</div>'
+                f'<p class="post-body post-below-fold{rtl_cls}">{html.escape(below_fold)}</p>'
+            )
+        else:
+            body_html = f'<p class="post-body{rtl_cls}">{html.escape(text)}</p>'
+
+        st.markdown(
+            f'<div class="post-canvas">'
+            f'<div class="studio-meta-row">'
+            f'<span>{html.escape(platform.name)}</span>'
+            f'{_char_badge(text, platform)}'
+            f"</div>"
+            f"{body_html}"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
+        # Steering Chips Bar (1-click fast surgical adjustments directly below preview)
+        st.caption("Quick surgical steering (1 fast pass preserving your core facts)")
+        preset_items = list(STEERING_PRESETS.values())
+        row1 = preset_items[:3]
+        row2 = preset_items[3:]
+
+        cols1 = st.columns(len(row1))
+        for col, preset in zip(cols1, row1):
+            with col:
+                if st.button(
+                    preset.label,
+                    key=f"steer_chip_{preset.id}",
+                    width="stretch",
+                    disabled=steer_disabled,
+                ):
+                    triggered_steer_id = preset.id
+
+        if row2:
+            cols2 = st.columns(len(row2))
+            for col, preset in zip(cols2, row2):
+                with col:
+                    if st.button(
+                        preset.label,
+                        key=f"steer_chip_{preset.id}",
+                        width="stretch",
+                        disabled=steer_disabled,
+                    ):
+                        triggered_steer_id = preset.id
+
+    return saved_edit, switched_angle_idx, triggered_steer_id
 
 
 def render_cascade_section(
@@ -355,21 +667,17 @@ def render_cascade_section(
 ) -> Tuple[
     Optional[Tuple[List[str], str]], Optional[Tuple[str, Union[str, List[str]]]]
 ]:
-    """
-    Render the Any-to-Any Parallel Cascade repurposing bar below the winning Anchor output.
-    Returns:
-      - cascade_trigger: (selected_target_ids, cascade_lang) if user clicked Generate Cascade
-      - deep_opt_trigger: (target_platform_id, drafted_content) if user clicked '🔥 Deep Optimize' on a card
-    """
+    """Render Any-to-Any Parallel Cascade inside the Cascade tab."""
     other_platforms = [pid for pid in active_platforms if pid != anchor_platform.id]
-    if not best_content or not other_platforms:
+    if not best_content:
+        st.info("Generate or edit an Anchor post first to repurpose it across other platforms.")
+        return None, None
+    if not other_platforms:
+        st.info("Enable at least one additional platform in DSPy Lab Mode to use Parallel Cascade.")
         return None, None
 
-    st.divider()
-    st.subheader("⚡ Cascade / Repurpose to Other Platforms (Parallel)")
     st.caption(
-        "Generate native drafts for your other active platforms in parallel (1 fast call each), "
-        "then click **🔥 Deep Optimize** on any platform you want to polish further."
+        "Repurpose your current (or manually edited) Anchor post into native drafts for other platforms in parallel."
     )
 
     rec: Optional[RouteRecommendation] = st.session_state.get("route_recommendation")
@@ -382,7 +690,7 @@ def render_cascade_section(
     col_sel, col_lang, col_btn = st.columns([3, 1.5, 1.5])
     with col_sel:
         selected_targets = st.multiselect(
-            "Target platforms to derive:",
+            "Target platforms",
             options=other_platforms,
             default=default_targets,
             format_func=lambda pid: get_platform_profile(pid).short_label,
@@ -396,7 +704,7 @@ def render_cascade_section(
             lang_values.index(sidebar_lang) if sidebar_lang in lang_values else 0
         )
         lang_choice = st.selectbox(
-            "Cascade language:",
+            "Cascade language",
             options=lang_labels,
             index=default_lang_idx,
             key=f"cascade_language_select_{sidebar_lang}",
@@ -406,7 +714,7 @@ def render_cascade_section(
         st.write("")
         st.write("")
         trigger_clicked = st.button(
-            "⚡ Generate Drafts",
+            "⚡ Generate drafts",
             type="primary",
             width="stretch",
             disabled=len(selected_targets) == 0,
@@ -417,7 +725,7 @@ def render_cascade_section(
     deep_opt_trigger: Optional[Tuple[str, Union[str, List[str]]]] = None
 
     if cascade_usage and cascade_usage.total_tokens > 0:
-        st.caption(f"Cascade Tokens Used: **{cascade_usage.formatted_summary()}**")
+        st.caption(f"Cascade usage: **{cascade_usage.formatted_summary()}**")
 
     if cascade_drafts:
         for draft in cascade_drafts:
@@ -425,18 +733,18 @@ def render_cascade_section(
             with st.container(border=True):
                 if draft.error:
                     st.markdown(f"**{prof.name}**")
-                    st.error(f"⚠️ {draft.error}")
+                    st.error(f"Error: {draft.error}")
                     continue
 
-                h_col1, h_col2 = st.columns([3, 1])
+                h_col1, h_col2 = st.columns([3, 1.1])
                 with h_col1:
-                    st.markdown(f"**{prof.name}** &nbsp; `{draft.char_info}`")
+                    st.markdown(f"**{prof.name}** &middot; `{draft.char_info}`")
                 with h_col2:
                     if st.button(
                         "🔥 Deep Optimize",
                         key=f"deep_opt_{draft.platform_id}",
                         width="stretch",
-                        help=f"Switch Anchor to {prof.short_label} and run full Hill-Climbing optimization.",
+                        help=f"Switch Anchor to {prof.short_label} and run full optimization.",
                     ):
                         deep_opt_trigger = (draft.platform_id, draft.content)
 
@@ -445,7 +753,7 @@ def render_cascade_section(
                         rtl_cls = " rtl-box" if is_rtl_text(part) else ""
                         st.markdown(
                             f'<div class="cascade-card{rtl_cls}">'
-                            f"<strong>{prof.item_label} {idx + 1}/{len(draft.content)}:</strong><br>"
+                            f"<strong>{html.escape(prof.item_label)} {idx + 1}/{len(draft.content)}:</strong><br>"
                             f"{html.escape(part)}</div>",
                             unsafe_allow_html=True,
                         )
@@ -464,7 +772,7 @@ def render_cascade_section(
                     export_txt = text
 
                 if draft.visual_suggestion:
-                    st.info(f"🎨 **Visual Idea:** {draft.visual_suggestion}")
+                    st.info(f"Visual direction: {draft.visual_suggestion}")
 
                 with st.expander(f"📋 Copy {prof.short_label}", expanded=False):
                     st.code(export_txt, language=None)
@@ -472,119 +780,143 @@ def render_cascade_section(
     return cascade_trigger, deep_opt_trigger
 
 
-def render_parallel_angles_panel(parallel_candidates: List[Dict[str, str]]) -> None:
-    if not parallel_candidates:
-        return
-    with st.expander(
-        f"⚡ Parallel Multi-Angle Drafts ({len(parallel_candidates)} Angles → MultiChainComparison)",
-        expanded=False,
-    ):
-        for item in parallel_candidates:
-            st.markdown(f"**{item.get('angle', 'Angle')}** (`{item.get('chars', '')}`)")
-            st.write(item.get("draft", ""))
-            st.divider()
-
-
-def render_rejected_candidate(
-    best_content: Union[str, List[str]],
-    candidate_content: Union[str, List[str]],
-    platform: PlatformProfile,
-    target_tweet_index: Optional[int] = None,
-) -> None:
-    if not candidate_content or candidate_content == best_content:
-        return
-    with st.expander(
-        "🔄 Latest Rejected Attempt (Didn't Beat Best Score)", expanded=False
-    ):
-        if platform.kind == "multi" and isinstance(candidate_content, list):
-            if target_tweet_index is not None and 0 <= target_tweet_index < len(
-                candidate_content
-            ):
-                st.write(
-                    f"**Rejected rewrite for {platform.item_label} #{target_tweet_index + 1}:**"
-                )
-                st.write(candidate_content[target_tweet_index])
-            else:
-                st.write(
-                    format_thread_for_export(candidate_content, add_numbering=True)
-                )
-        elif isinstance(candidate_content, str):
-            st.write(candidate_content)
-            st.markdown(
-                _char_badge(candidate_content, platform), unsafe_allow_html=True
-            )
-
-
-def render_optimization_stats(
+def render_telemetry_strip(
     iteration_count: int,
     best_score: float,
     no_improvement_count: int,
     patience: int,
     last_temp: float,
     token_usage: TokenUsage,
-) -> Dict[str, Any]:
-    st.subheader("Optimization Stats")
-    st.markdown('<div class="iteration-info">', unsafe_allow_html=True)
-    iteration_placeholder = st.empty()
-    score_placeholder = st.empty()
-    no_improvement_placeholder = st.empty()
-    temp_placeholder = st.empty()
-    tokens_placeholder = st.empty()
-
-    iteration_placeholder.write(f"**Iteration:** {iteration_count}")
-    score_placeholder.write(f"**Best Weighted Score:** {best_score:.2f}")
-    no_improvement_placeholder.write(
-        f"**No Improvement:** {no_improvement_count}/{patience}"
-    )
-    temp_placeholder.write(f"**Generator Temp:** {last_temp:.1f}")
-    tokens_placeholder.write(f"**Tokens Used:** {token_usage.formatted_summary()}")
-    st.markdown("</div>", unsafe_allow_html=True)
-
-    return {
-        "iteration": iteration_placeholder,
-        "score": score_placeholder,
-        "no_improvement": no_improvement_placeholder,
-        "temp": temp_placeholder,
-        "tokens": tokens_placeholder,
-    }
-
-
-def render_latest_evaluation(
-    latest_evaluation: EvaluationResult, item_label: str = "Part"
 ) -> None:
-    st.subheader("Latest Evaluation")
-    st.caption(
-        f"Weighted Score: **{latest_evaluation.weighted_score():.2f}/{MAX_SCORE}**"
+    """Single clean horizontal telemetry strip for DSPy Lab Mode (replaces broken split div)."""
+    items = [
+        f'<span class="telemetry-item"><strong>Score</strong>{best_score:.2f}/{MAX_SCORE}</span>',
+        f'<span class="telemetry-item"><strong>Steps</strong>{iteration_count}</span>',
+        f'<span class="telemetry-item"><strong>Patience</strong>{no_improvement_count}/{patience}</span>',
+        f'<span class="telemetry-item"><strong>Temp</strong>{last_temp:.1f}</span>',
+        f'<span class="telemetry-item"><strong>Usage</strong>{html.escape(token_usage.formatted_summary())}</span>',
+    ]
+    st.markdown(
+        '<div class="telemetry-strip">' + "".join(items) + "</div>",
+        unsafe_allow_html=True,
     )
-    if latest_evaluation.weakest_tweet_index is not None:
-        st.info(
-            f"🎯 **Weakest {item_label}:** #{latest_evaluation.weakest_tweet_index + 1} — "
-            f"{latest_evaluation.weakest_tweet_critique}"
+
+
+def render_judge_critique_tab(
+    latest_evaluation: Optional[EvaluationResult],
+    matchups: Optional[List[PairwiseMatchup]] = None,
+    item_label: str = "Part",
+    best_content: Union[str, List[str]] = "",
+    candidate_content: Union[str, List[str]] = "",
+    platform: Optional[PlatformProfile] = None,
+    target_tweet_index: Optional[int] = None,
+) -> None:
+    """Clean Judge Critique tab showing Pairwise tournament matchups + weighted category scores."""
+    if not latest_evaluation and not matchups:
+        st.info("Run generation to inspect Judge Critique and tournament reasoning.")
+        return
+
+    if matchups:
+        st.markdown("#### Pairwise tournament matchups")
+        for idx, m in enumerate(matchups):
+            winner_label = (
+                m.candidate_a_label if m.winner == "A" else m.candidate_b_label
+            )
+            with st.container(border=True):
+                st.markdown(
+                    f"**Round {idx + 1}:** {m.candidate_a_label} vs {m.candidate_b_label} "
+                    f"&rarr; Winner: **{winner_label}**"
+                )
+                rtl_cls = "rtl-box" if is_rtl_text(m.reasoning) else ""
+                st.markdown(
+                    f'<div class="{rtl_cls}">{html.escape(m.reasoning)}</div>',
+                    unsafe_allow_html=True,
+                )
+
+    if latest_evaluation is not None:
+        st.markdown("#### Weighted rubric breakdown")
+        st.caption(
+            f"Weighted Score: **{latest_evaluation.weighted_score():.2f}/{MAX_SCORE}**"
         )
-    for ev in latest_evaluation.evaluations:
-        with st.expander(f"**{ev.category}: {ev.score}/{MAX_SCORE}**", expanded=False):
-            st.write(ev.reasoning)
+        if latest_evaluation.weakest_tweet_index is not None:
+            st.info(
+                f"Weakest {item_label}: #{latest_evaluation.weakest_tweet_index + 1} "
+                f"({latest_evaluation.weakest_tweet_critique})"
+            )
+        for ev in latest_evaluation.evaluations:
+            with st.expander(f"{ev.category}: {ev.score}/{MAX_SCORE}", expanded=False):
+                st.write(ev.reasoning)
+
+    if platform is not None and candidate_content and candidate_content != best_content:
+        with st.expander("Latest rejected attempt", expanded=False):
+            if platform.kind == "multi" and isinstance(candidate_content, list):
+                if target_tweet_index is not None and 0 <= target_tweet_index < len(
+                    candidate_content
+                ):
+                    st.write(
+                        f"Rejected rewrite for {platform.item_label} #{target_tweet_index + 1}:"
+                    )
+                    st.write(candidate_content[target_tweet_index])
+                else:
+                    st.write(
+                        format_thread_for_export(candidate_content, add_numbering=True)
+                    )
+            elif isinstance(candidate_content, str):
+                st.write(candidate_content)
+                st.markdown(
+                    _char_badge(candidate_content, platform), unsafe_allow_html=True
+                )
 
 
-def render_inspector_panels(
-    generator_inputs: Dict[str, Any], evaluator_inputs: Dict[str, Any]
+def _unique_chart_column_names(raw_names: List[str]) -> List[str]:
+    """Ensure truncated category labels never collide in DataFrame columns."""
+    seen: Dict[str, int] = {}
+    result: List[str] = []
+    for name in raw_names:
+        base = truncate_category_display(name, CATEGORY_DISPLAY_MAX_LENGTH)
+        count = seen.get(base, 0) + 1
+        seen[base] = count
+        result.append(base if count == 1 else f"{base} ({count})")
+    return result
+
+
+def render_diff_and_score_tab(
+    original_text: str,
+    best_content: Union[str, List[str]],
+    scores_history: List[EvaluationResult],
 ) -> None:
-    if generator_inputs:
-        with st.expander("🛠️ Generator Inputs (Last Step)", expanded=False):
-            st.json(generator_inputs)
-    if evaluator_inputs:
-        with st.expander("🧪 Evaluator Inputs (Last Step)", expanded=False):
-            st.json(evaluator_inputs)
+    """Unified Diff & Score tab (single clean chart, newline-preserving diff, unique category keys)."""
+    if isinstance(best_content, str) and best_content.strip() and original_text.strip():
+        st.markdown("#### Diff vs original input")
+        if original_text.strip() == best_content.strip():
+            st.caption("Current post matches the original input verbatim.")
+        else:
+            diff_html = render_word_diff_html(
+                original_text.strip(), best_content.strip()
+            )
+            diff_rtl = " rtl-box" if is_rtl_text(best_content) else ""
+            st.markdown(
+                f'<div class="diff-box{diff_rtl}">{diff_html}</div>',
+                unsafe_allow_html=True,
+            )
 
+    if not scores_history:
+        if not best_content:
+            st.info("No score history recorded yet.")
+        return
 
-def render_score_history(scores_history: List[EvaluationResult]) -> None:
-    st.divider()
-    st.subheader("Detailed Score History")
+    st.markdown("#### Score progression")
+    weighted_scores = [ev.weighted_score() for ev in scores_history]
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.metric("Starting score", f"{weighted_scores[0]:.2f}")
+    with c2:
+        st.metric("Best score", f"{max(weighted_scores):.2f}")
+    with c3:
+        improvement = max(weighted_scores) - weighted_scores[0]
+        st.metric("Net gain", f"{improvement:+.2f}", delta=f"{improvement:+.2f}")
 
-    tab1, tab2 = st.tabs(["Weighted Score", "Category Breakdown"])
-
-    with tab1:
-        weighted_scores = [ev.weighted_score() for ev in scores_history]
+    if len(weighted_scores) > 1:
         df_avg = pd.DataFrame(
             {
                 "Step": list(range(len(weighted_scores))),
@@ -593,34 +925,19 @@ def render_score_history(scores_history: List[EvaluationResult]) -> None:
         )
         st.line_chart(df_avg.set_index("Step"), width="stretch", height=CHART_HEIGHT)
 
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            st.metric("Starting Score", f"{weighted_scores[0]:.2f}")
-        with col2:
-            st.metric("Best Score", f"{max(weighted_scores):.2f}")
-        with col3:
-            improvement = max(weighted_scores) - weighted_scores[0]
-            st.metric("Net Gain", f"{improvement:+.2f}", delta=f"{improvement:+.2f}")
-
-    with tab2:
         recorded_cats = [ev.category for ev in scores_history[0].evaluations]
+        col_names = _unique_chart_column_names(recorded_cats)
         data: Dict[str, List[Any]] = {"Step": list(range(len(scores_history)))}
-
-        for i, cat_name in enumerate(recorded_cats):
-            short_name = truncate_category_display(
-                cat_name, CATEGORY_DISPLAY_MAX_LENGTH
-            )
-            data[short_name] = [
+        for i, col_name in enumerate(col_names):
+            data[col_name] = [
                 res.evaluations[i].score if i < len(res.evaluations) else None
                 for res in scores_history
             ]
-
         df_categories = pd.DataFrame(data)
         st.line_chart(
             df_categories.set_index("Step"), width="stretch", height=CHART_HEIGHT
         )
 
-        st.subheader("Category Improvements (Start → Best Step)")
         best_step = max(scores_history, key=lambda r: r.weighted_score())
         for i, cat_name in enumerate(recorded_cats):
             if i >= len(best_step.evaluations):
@@ -641,32 +958,103 @@ def render_score_history(scores_history: List[EvaluationResult]) -> None:
             st.markdown(
                 f'<div class="category-item">'
                 f"<strong>{short_cat}</strong><br>"
-                f"Start: {initial_score}/{MAX_SCORE} → Best: {best_cat_score}/{MAX_SCORE} "
+                f"Start: {initial_score}/{MAX_SCORE} &rarr; Best: {best_cat_score}/{MAX_SCORE} "
                 f'<span style="color:{color}">({diff:+d})</span>'
                 f"</div>",
                 unsafe_allow_html=True,
             )
 
 
+def render_inspector_panels(
+    generator_inputs: Dict[str, Any], evaluator_inputs: Dict[str, Any]
+) -> None:
+    if generator_inputs:
+        with st.expander("Generator inputs (last step)", expanded=False):
+            st.json(generator_inputs)
+    if evaluator_inputs:
+        with st.expander("Evaluator inputs (last step)", expanded=False):
+            st.json(evaluator_inputs)
+
+
 def render_saved_results_history(records: List[OptimizationRecord]) -> None:
+    """Filterable, searchable, paginated history browser (exposes ALL saved records, not just 20)."""
     if not records:
         return
     st.divider()
-    with st.expander(f"📚 Saved Winning Results ({len(records)})", expanded=False):
-        for rec in records[:20]:
+    with st.expander(f"Saved winning results ({len(records)})", expanded=False):
+        f_col1, f_col2 = st.columns([2, 1.2])
+        with f_col1:
+            query = st.text_input(
+                "Filter saved runs",
+                placeholder="Search by keyword...",
+                key="history_search_query",
+            ).strip().lower()
+        with f_col2:
+            platform_opts = ["all"] + sorted(
+                {rec.platform_id or rec.mode for rec in records}
+            )
+            selected_plat = st.selectbox(
+                "Platform",
+                options=platform_opts,
+                format_func=lambda p: "All platforms"
+                if p == "all"
+                else get_platform_profile(p).short_label,
+                key="history_platform_filter",
+            )
+
+        filtered = []
+        for rec in records:
+            pid = rec.platform_id or rec.mode
+            if selected_plat != "all" and pid != selected_plat:
+                continue
+            if query:
+                out_str = (
+                    " ".join(rec.best_output)
+                    if isinstance(rec.best_output, list)
+                    else str(rec.best_output)
+                )
+                if query not in rec.input_text.lower() and query not in out_str.lower():
+                    continue
+            filtered.append(rec)
+
+        st.caption(f"Showing {len(filtered)} of {len(records)} saved run(s).")
+        page_size = 15
+        total_pages = max(1, (len(filtered) + page_size - 1) // page_size)
+        page = (
+            st.number_input(
+                "Page",
+                min_value=1,
+                max_value=total_pages,
+                value=1,
+                step=1,
+                key="history_page_num",
+            )
+            if total_pages > 1
+            else 1
+        )
+        start_idx = (int(page) - 1) * page_size
+        page_items = filtered[start_idx : start_idx + page_size]
+
+        for rec in page_items:
             prof = get_platform_profile(rec.platform_id or rec.mode)
             preview = rec.input_text[:60] + ("..." if len(rec.input_text) > 60 else "")
             tok_str = f" | {rec.total_tokens:,} tok" if rec.total_tokens else ""
-            gepa_str = " | 🧠 GEPA" if rec.used_compiled_voice else ""
+            cost_str = f" | ${rec.cost_usd:.4f}" if rec.cost_usd > 0 else ""
+            gepa_str = " | Voice" if rec.used_compiled_voice else ""
             with st.expander(
-                f"{prof.short_label} | Score {rec.best_score:.2f}{tok_str}{gepa_str} | {rec.timestamp} — {preview}"
+                f"{prof.short_label} | Score {rec.best_score:.2f}{tok_str}{cost_str}{gepa_str} | {rec.timestamp} | {preview}"
             ):
                 st.caption(
                     f"Generator: `{rec.generator_model}` | Evaluator: `{rec.evaluator_model}` | Adapter: `{rec.adapter_used}`"
                 )
                 if isinstance(rec.best_output, list):
+                    item_prefix = (
+                        "Slide" if prof.id == "instagram_carousel" else ""
+                    )
                     st.code(
-                        format_thread_for_export(rec.best_output, add_numbering=True),
+                        format_thread_for_export(
+                            rec.best_output, add_numbering=True, item_label=item_prefix
+                        ),
                         language=None,
                     )
                 else:
@@ -681,18 +1069,18 @@ def render_gepa_trainer_tab(
     active_platforms: List[str],
     persona: PersonaPreset,
     language: str,
+    arabic_dialect: str = "professional_modern",
 ) -> None:
-    from post_optimizer.utils import get_dspy_adapter, get_dspy_lm, get_evaluator_lm
-
-    st.subheader("🧠 Compile & Save Platform Voice Profiles with dspy.GEPA")
+    """GEPA Voice Profile compiler tab without leaking raw OS filesystem paths."""
+    st.subheader("Compile platform voice profiles with dspy.GEPA")
     st.markdown(
-        "Compile dedicated prompt instructions for **any active platform** (`data/compiled_profiles/<platform>_voice.json`). "
-        "Tip: Use **3–8 diverse raw notes** (different topics in your domain) so GEPA generalizes your voice without overfitting."
+        "Compile dedicated prompt instructions for any active platform. "
+        "Provide **3 to 8 diverse raw notes** separated by a line with `---` so GEPA generalizes your voice."
     )
 
     gepa_ok, gepa_msg = is_gepa_available()
     if not gepa_ok:
-        st.warning(f"⚠️ {gepa_msg}")
+        st.warning(gepa_msg)
 
     if st.session_state.get("gepa_last_message"):
         st.success(st.session_state.gepa_last_message)
@@ -701,9 +1089,9 @@ def render_gepa_trainer_tab(
 
     with col_left:
         target_pid = st.selectbox(
-            "Target Platform Voice Profile to Compile",
+            "Target platform voice profile",
             options=active_platforms,
-            format_func=lambda pid: f"{get_platform_profile(pid).name} ({get_profile_info(pid).path})",
+            format_func=lambda pid: get_platform_profile(pid).name,
             key="gepa_target_platform_select",
         )
         target_prof = get_platform_profile(target_pid)
@@ -718,13 +1106,13 @@ def render_gepa_trainer_tab(
             == target_pid
         ]
         use_history = st.checkbox(
-            f"Include {len(matching_history)} saved {target_prof.short_label} runs from data/optimization_history.json",
+            f"Include {len(matching_history)} saved {target_prof.short_label} runs from history",
             value=len(matching_history) > 0,
             key="gepa_use_history",
         )
 
         custom_text = st.text_area(
-            "Add diverse raw concepts or past posts (separated by a line with ---):",
+            "Add diverse raw concepts or past posts (separated by a line with ---)",
             placeholder="Raw idea or post #1...\n\n---\n\nRaw idea or post #2...\n\n---\n\nRaw idea or post #3...",
             height=150,
             key="gepa_custom_examples",
@@ -739,6 +1127,7 @@ def render_gepa_trainer_tab(
             categories=active_cats,
             persona=persona,
             language=language,
+            arabic_dialect=arabic_dialect,
             style_examples=style_examples,
         )
         st.caption(
@@ -752,7 +1141,7 @@ def render_gepa_trainer_tab(
         )
 
         refl_name = st.selectbox(
-            "Reflection LM (analyzes critiques & rewrites instructions)",
+            "Reflection LM",
             options=model_names,
             index=default_refl_idx,
             key="gepa_reflection_model",
@@ -760,19 +1149,18 @@ def render_gepa_trainer_tab(
         reflection_model_id = available_models[refl_name]
 
         budget = st.slider(
-            "GEPA Budget (max_metric_calls)",
+            "GEPA budget (max_metric_calls)",
             min_value=GEPA_MIN_BUDGET,
             max_value=GEPA_MAX_BUDGET,
             value=GEPA_DEFAULT_BUDGET,
             step=2,
-            help="With 3 examples, 16–20 calls is enough for 2 full reflection cycles on free OpenRouter models.",
         )
 
         can_compile = (
             gepa_ok and len(dataset) >= GEPA_MIN_EXAMPLES and len(active_cats) > 0
         )
         if st.button(
-            "🧠 Compile & Save Voice Profile",
+            "Compile & save voice profile",
             type="primary",
             width="stretch",
             disabled=not can_compile,
@@ -781,13 +1169,13 @@ def render_gepa_trainer_tab(
                 f"Running dspy.GEPA for {target_prof.name} ({budget} metric calls)..."
             ):
                 try:
-                    gen_lm = get_dspy_lm(
+                    gen_lm = get_cached_dspy_lm(
                         gen_model, use_cache=st.session_state.use_cache
                     )
-                    eval_lm = get_evaluator_lm(
+                    eval_lm = get_cached_evaluator_lm(
                         eval_model, use_cache=st.session_state.use_cache
                     )
-                    refl_lm = get_dspy_lm(
+                    refl_lm = get_cached_dspy_lm(
                         reflection_model_id, temperature=0.8, use_cache=False
                     )
                     adapter = get_dspy_adapter(adapter_key)
@@ -807,39 +1195,41 @@ def render_gepa_trainer_tab(
                         profile_info.baseline_val_score is not None
                         and profile_info.best_val_score is not None
                     ):
-                        score_note = f" | Val Score: {profile_info.baseline_val_score:.2f} → **{profile_info.best_val_score:.2f}**"
+                        score_note = f" | Train Score: {profile_info.baseline_val_score:.2f} -> **{profile_info.best_val_score:.2f}**"
+                    profile_file = Path(profile_info.path).name
                     st.session_state.gepa_last_message = (
-                        f"✓ Compiled & saved `{profile_info.path}` from {profile_info.num_examples} examples"
-                        f"{score_note} | Tokens: **{usage.formatted_summary()}**"
+                        f"Compiled & saved `{profile_file}` from {profile_info.num_examples} examples"
+                        f"{score_note} | Usage: **{usage.formatted_summary()}**"
                     )
                     st.rerun()
                 except Exception as e:
                     st.error(f"GEPA compilation failed: {str(e)}")
 
     with col_right:
-        st.subheader("Saved Profile Status")
-        info = get_profile_info(target_pid)
+        st.subheader("Saved profile status")
+        info = cached_get_profile_info(target_pid)
+        profile_name = Path(info.path).name
         if info.exists:
-            st.success(f"Active profile found: `{info.path}`")
+            st.success(f"Active profile: `{profile_name}`")
             st.write(f"**Saved:** {info.saved_at or 'Unknown'}")
             st.write(
                 f"**Examples:** {info.num_examples} | **Budget:** {info.budget_calls} calls"
             )
             if info.baseline_val_score is not None and info.best_val_score is not None:
                 st.write(
-                    f"**GEPA Score:** {info.baseline_val_score:.2f} → **{info.best_val_score:.2f}** "
+                    f"**GEPA Score (train):** {info.baseline_val_score:.2f} -> **{info.best_val_score:.2f}** "
                     f"({info.candidates_explored} candidates)"
                 )
             st.write(f"**Reflection LM:** `{info.reflection_model}`")
             if info.learned_instructions:
-                with st.expander("📜 Learned Instructions", expanded=True):
-                    st.code(info.learned_instructions, language=None)
-            if st.button("🗑️ Delete Compiled Profile", width="stretch"):
+                with st.expander("Learned instructions", expanded=True):
+                    st.code(info.learned_instructions, language=None, wrap_lines=True)
+            if st.button("Delete compiled profile", width="stretch"):
                 delete_compiled_profile(target_pid)
-                st.session_state.gepa_last_message = f"Deleted `{info.path}`."
+                st.session_state.gepa_last_message = f"Deleted `{profile_name}`."
                 st.rerun()
         else:
             st.info(
-                f"No compiled profile yet at `{info.path}`.\n\n"
-                "Add 2+ examples on the left and click **Compile & Save**."
+                f"No compiled profile yet (`{profile_name}`). "
+                "Add 2+ examples on the left and click Compile & save."
             )

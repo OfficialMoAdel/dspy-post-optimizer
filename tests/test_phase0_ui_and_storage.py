@@ -306,6 +306,7 @@ def test_apptest_paid_model_survives_reload_and_xss_is_escaped(
             "platform_id": "x_single",
             "active_platforms": ["x_single", "linkedin_post"],
             "free_models_only": False,
+            "studio_mode": "lab",
         },
         initial_categories={
             "x_single": [
