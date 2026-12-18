@@ -2,6 +2,7 @@
 Centralized session state management for DSPy Social Content Optimizer v8.
 """
 
+import copy
 from typing import Any, Dict, List
 
 import streamlit as st
@@ -11,6 +12,7 @@ from post_optimizer.constants import (
     DEFAULT_ADAPTER,
     DEFAULT_ENABLE_STREAMING,
     DEFAULT_EVALUATOR_MODEL,
+    DEFAULT_FREE_MODELS_ONLY,
     DEFAULT_ITERATIONS,
     DEFAULT_LANGUAGE,
     DEFAULT_MODEL,
@@ -44,6 +46,7 @@ class SessionStateManager:
         "scores_history": [],
         "selected_model": DEFAULT_MODEL,
         "evaluator_model": DEFAULT_EVALUATOR_MODEL,
+        "free_models_only": DEFAULT_FREE_MODELS_ONLY,
         "adapter": DEFAULT_ADAPTER,
         "use_parallel_angles": DEFAULT_PARALLEL_ANGLES,
         "enable_streaming": DEFAULT_ENABLE_STREAMING,
@@ -68,9 +71,11 @@ class SessionStateManager:
         "optimization_history": [],
         "optimizing_text": "",
         "main_text_input": "",
+        "_pending_input": None,
         "history_selector": "",
         "run_seed": 0,
         "completion_message": "",
+        "last_error": "",
         "gepa_custom_examples": "",
         "gepa_last_message": "",
     }
@@ -96,6 +101,7 @@ class SessionStateManager:
                 "evaluator_model",
                 settings.get("selected_model", DEFAULT_EVALUATOR_MODEL),
             ),
+            ("free_models_only", DEFAULT_FREE_MODELS_ONLY),
             ("adapter", DEFAULT_ADAPTER),
             ("use_parallel_angles", DEFAULT_PARALLEL_ANGLES),
             ("enable_streaming", DEFAULT_ENABLE_STREAMING),
@@ -112,11 +118,11 @@ class SessionStateManager:
         for key, fallback in setting_keys:
             skip_keys.add(key)
             if key not in st.session_state:
-                st.session_state[key] = settings.get(key, fallback)
+                st.session_state[key] = copy.deepcopy(settings.get(key, fallback))
 
         for key, default_value in cls.STATE_DEFAULTS.items():
             if key not in st.session_state and key not in skip_keys:
-                st.session_state[key] = default_value
+                st.session_state[key] = copy.deepcopy(default_value)
 
     @classmethod
     def reset_optimization_state(cls) -> None:
@@ -132,11 +138,13 @@ class SessionStateManager:
         st.session_state.target_tweet_index = None
         st.session_state.run_token_usage = TokenUsage()
         st.session_state.parallel_candidates = []
+        st.session_state.route_recommendation = None
         st.session_state.cascade_drafts = []
         st.session_state.cascade_usage = TokenUsage()
         st.session_state.generator_inputs = {}
         st.session_state.evaluator_inputs = {}
         st.session_state.completion_message = ""
+        st.session_state.last_error = ""
         st.session_state.stop_requested = False
 
     @classmethod

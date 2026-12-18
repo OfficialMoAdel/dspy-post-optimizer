@@ -106,16 +106,31 @@ class RouteRecommendation(BaseModel):
     reasoning: str = ""
 
 
+class ValidationResult(BaseModel):
+    """Deterministic constraint check result from PostValidator."""
+
+    is_valid: bool
+    effective_length: int = 0
+    max_chars: int = 280
+    errors: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+
+    def feedback_line(self) -> str:
+        parts = list(self.errors) + list(self.warnings)
+        return " | ".join(parts) if parts else "Valid."
+
+
 class CascadeDraft(BaseModel):
     """A single platform-adapted draft generated via Parallel Cascade."""
 
     platform_id: str
     platform_label: str
     kind: Literal["single", "multi"] = "single"
-    content: Union[str, List[str]]
+    content: Union[str, List[str]] = ""
     visual_suggestion: str = ""
     language: str = "auto"
     char_info: str = ""
+    error: Optional[str] = None
 
 
 class CategoryEvaluation(BaseModel):
@@ -187,16 +202,6 @@ class EvaluationResult(BaseModel):
                 )
         return self.average_score()
 
-    def __gt__(self, other: object) -> bool:
-        if not isinstance(other, EvaluationResult):
-            return NotImplemented
-        return self.weighted_score() > other.weighted_score()
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, EvaluationResult):
-            return NotImplemented
-        return abs(self.weighted_score() - other.weighted_score()) < 1e-9
-
 
 class ThreadBeat(BaseModel):
     """Structural plan for a single tweet or carousel slide inside a multi-part post."""
@@ -234,6 +239,7 @@ class OptimizationStepResult(BaseModel):
     parallel_candidates: List[Dict[str, str]] = Field(default_factory=list)
     generator_inputs: Dict[str, Any] = Field(default_factory=dict)
     evaluator_inputs: Dict[str, Any] = Field(default_factory=dict)
+    error: Optional[str] = None
 
 
 class OptimizationRecord(BaseModel):

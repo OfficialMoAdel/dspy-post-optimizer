@@ -29,6 +29,47 @@ class OptimizationManager:
     ):
         self.optimizer = optimizer
 
+    def _persist_run_record(
+        self,
+        input_text: str,
+        platform: PlatformProfile,
+        used_compiled_voice: bool,
+        run_timestamp: str,
+        record_inserted: bool,
+    ) -> bool:
+        """Persist or update the current run's winning record incrementally so interruptions never lose progress."""
+        if not st.session_state.best_content or not st.session_state.scores_history:
+            return record_inserted
+
+        final_usage: TokenUsage = st.session_state.run_token_usage
+        active_cats = st.session_state.platform_categories.get(
+            platform.id, platform.default_categories
+        )
+        record = OptimizationRecord(
+            timestamp=run_timestamp,
+            mode="thread" if platform.kind == "multi" else "single",
+            platform_id=platform.id,
+            input_text=input_text,
+            best_output=st.session_state.best_content,
+            best_score=round(st.session_state.best_score, 2),
+            iterations_run=st.session_state.iteration_count,
+            generator_model=st.session_state.selected_model,
+            evaluator_model=st.session_state.evaluator_model,
+            categories=[c.name for c in active_cats],
+            total_tokens=final_usage.total_tokens,
+            adapter_used=st.session_state.adapter,
+            used_compiled_voice=used_compiled_voice,
+        )
+        if record_inserted and st.session_state.optimization_history:
+            st.session_state.optimization_history[0] = record
+        else:
+            st.session_state.optimization_history = add_optimization_record(
+                st.session_state.optimization_history, record
+            )
+            record_inserted = True
+        save_optimization_history(st.session_state.optimization_history)
+        return record_inserted
+
     def run_optimization(
         self,
         input_text: str,
@@ -42,8 +83,16 @@ class OptimizationManager:
     ) -> None:
         st.session_state.scores_history = []
         st.session_state.run_token_usage = TokenUsage()
+        st.session_state.last_error = ""
+        st.session_state.completion_message = ""
+
         early_stop = False
-        stopped_by_user = False
+        error_count = 0
+        last_step_error = ""
+        non_baseline_steps = 0
+        non_baseline_ok = 0
+        run_timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        record_inserted = False
 
         self.optimizer.on_status = lambda msg: status_placeholder.markdown(msg)
 
@@ -75,10 +124,29 @@ class OptimizationManager:
                 updates["parallel_candidates"] = step.parallel_candidates
 
             SessionStateManager.update(**updates)
-            st.session_state.scores_history.append(step.evaluation)
 
-            if step.is_improvement:
-                SessionStateManager.set("best_score", step.evaluation.weighted_score())
+            if not step.is_baseline:
+                non_baseline_steps += 1
+
+            if step.error:
+                error_count += 1
+                last_step_error = step.error
+            else:
+                if not step.is_baseline:
+                    non_baseline_ok += 1
+                st.session_state.scores_history.append(step.evaluation)
+                if step.is_improvement:
+                    SessionStateManager.set(
+                        "best_score", step.evaluation.weighted_score()
+                    )
+                    # Incrementally save winning output so user interruptions never lose progress
+                    record_inserted = self._persist_run_record(
+                        input_text=input_text,
+                        platform=platform,
+                        used_compiled_voice=used_compiled_voice,
+                        run_timestamp=run_timestamp,
+                        record_inserted=record_inserted,
+                    )
 
             if "stats_placeholders" in st.session_state:
                 placeholders = st.session_state.stats_placeholders
@@ -109,7 +177,7 @@ class OptimizationManager:
                 status_placeholder=status_placeholder,
             )
 
-            if live_preview_placeholder is not None:
+            if live_preview_placeholder is not None and not step.error:
                 with live_preview_placeholder.container():
                     if platform.kind == "multi" and isinstance(step.best_content, list):
                         idx_info = (
@@ -132,42 +200,36 @@ class OptimizationManager:
 
             time.sleep(ITERATION_SLEEP_TIME)
 
-            if st.session_state.get("stop_requested") or not st.session_state.get(
-                "optimization_running"
-            ):
-                stopped_by_user = True
-                break
-
         final_usage: TokenUsage = st.session_state.run_token_usage
-        if st.session_state.best_content and st.session_state.scores_history:
-            active_cats = st.session_state.platform_categories.get(
-                platform.id, platform.default_categories
-            )
-            record = OptimizationRecord(
-                timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                mode="thread" if platform.kind == "multi" else "single",
-                platform_id=platform.id,
-                input_text=input_text,
-                best_output=st.session_state.best_content,
-                best_score=round(st.session_state.best_score, 2),
-                iterations_run=st.session_state.iteration_count,
-                generator_model=st.session_state.selected_model,
-                evaluator_model=st.session_state.evaluator_model,
-                categories=[c.name for c in active_cats],
-                total_tokens=final_usage.total_tokens,
-                adapter_used=st.session_state.adapter,
-                used_compiled_voice=used_compiled_voice,
-            )
-            st.session_state.optimization_history = add_optimization_record(
-                st.session_state.optimization_history, record
-            )
-            save_optimization_history(st.session_state.optimization_history)
 
-        reason = (
-            "Stopped by user"
-            if stopped_by_user
-            else ("Early stop (patience reached)" if early_stop else "Complete")
+        # Surface errors honestly instead of faking a green success banner
+        all_optimization_steps_failed = (
+            error_count > 0 and non_baseline_steps > 0 and non_baseline_ok == 0
         )
+        if all_optimization_steps_failed:
+            st.session_state.completion_message = ""
+            st.session_state.last_error = (
+                f"Optimization stopped with {error_count} error(s) and no valid candidate evaluated. "
+                f"Last error: {last_step_error}"
+            )
+            return
+
+        # Persist final token total & iteration count for completed runs
+        self._persist_run_record(
+            input_text=input_text,
+            platform=platform,
+            used_compiled_voice=used_compiled_voice,
+            run_timestamp=run_timestamp,
+            record_inserted=record_inserted,
+        )
+
+        if error_count > 0:
+            st.session_state.last_error = (
+                f"{error_count} iteration(s) failed during optimization. "
+                f"Last error: {last_step_error}"
+            )
+
+        reason = "Early stop (patience reached)" if early_stop else "Complete"
         voice_tag = " | 🧠 GEPA Voice" if used_compiled_voice else ""
         st.session_state.completion_message = (
             f"✓ **{platform.short_label} Optimization {reason}**{voice_tag} | "
@@ -203,7 +265,12 @@ class OptimizationManager:
             f"Best: {st.session_state.best_score:.2f} | "
             f"Patience: {step.patience_counter}/{patience}"
         )
-        if early_stop:
+        if step.error:
+            status_msg = (
+                f"**Iteration {step.iteration}/{iterations}**{target_tag} | "
+                f"❌ Error: {step.error}"
+            )
+        elif early_stop:
             status_msg += " | ⚠️ Stopping early"
         elif step.is_baseline:
             status_msg += " | 📌 Baseline scored"

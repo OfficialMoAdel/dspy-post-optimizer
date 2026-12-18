@@ -13,7 +13,6 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from post_optimizer.constants import (
-    AVAILABLE_ADAPTERS,
     ENV_FILE,
     HISTORY_RECENT_COUNT,
     HISTORY_RECENT_INDICATOR,
@@ -74,6 +73,7 @@ from post_optimizer.ui.ui_components import (
 from post_optimizer.utils import (
     add_to_input_history,
     fetch_openrouter_models,
+    get_available_adapters,
     get_dspy_adapter,
     get_dspy_lm,
     get_evaluator_lm,
@@ -139,6 +139,25 @@ def render_sidebar_configuration() -> tuple:
 
         if new_platform_id != st.session_state.platform_id:
             st.session_state.platform_id = new_platform_id
+            st.session_state.active_platforms = new_active
+            save_settings(
+                build_settings_dict(
+                    selected_model=st.session_state.selected_model,
+                    evaluator_model=st.session_state.evaluator_model,
+                    iterations=int(st.session_state.iterations),
+                    patience=int(st.session_state.patience),
+                    use_cache=bool(st.session_state.use_cache),
+                    adapter=st.session_state.adapter,
+                    use_parallel_angles=bool(st.session_state.use_parallel_angles),
+                    enable_streaming=bool(st.session_state.enable_streaming),
+                    use_compiled_voice=bool(st.session_state.use_compiled_voice),
+                    platform_id=new_platform_id,
+                    active_platforms=new_active,
+                    persona_id=st.session_state.persona_id,
+                    language=st.session_state.language,
+                    free_models_only=bool(st.session_state.free_models_only),
+                )
+            )
             SessionStateManager.reset_optimization_state()
             st.rerun()
 
@@ -179,17 +198,27 @@ def render_sidebar_configuration() -> tuple:
 
         filter_col, refresh_col = st.columns([3, 1])
         with filter_col:
+            prev_free_only = bool(st.session_state.get("free_models_only", True))
             free_only = st.checkbox(
                 "🆓 Free models only",
-                value=st.session_state.get("free_models_only", True),
-                key="free_models_only",
+                value=prev_free_only,
+                key="free_models_only_checkbox",
             )
         with refresh_col:
             if st.button("🔄", help="Refresh OpenRouter models list"):
                 fetch_openrouter_models.clear()
                 st.rerun()
 
-        available_models = fetch_openrouter_models(free_only=free_only)
+        available_models = dict(fetch_openrouter_models(free_only=free_only))
+        # Preserve saved models when offline fallback or catalog refresh omits them (unless user explicitly switched filter)
+        if free_only == prev_free_only:
+            for saved_id in (
+                st.session_state.selected_model,
+                st.session_state.evaluator_model,
+            ):
+                if saved_id and saved_id not in available_models.values():
+                    available_models[f"{saved_id} (saved)"] = saved_id
+
         st.caption(
             f"Loaded **{len(available_models)}** OpenRouter models (type to search)."
         )
@@ -208,13 +237,14 @@ def render_sidebar_configuration() -> tuple:
         new_gen_model = available_models[gen_name]
         new_eval_model = available_models[eval_name]
 
-        adapter_names = list(AVAILABLE_ADAPTERS.keys())
+        available_adapters = get_available_adapters()
+        adapter_names = list(available_adapters.keys())
         adapter_label = st.selectbox(
             "DSPy Adapter",
             options=adapter_names,
-            index=_safe_index(st.session_state.adapter, AVAILABLE_ADAPTERS),
+            index=_safe_index(st.session_state.adapter, available_adapters),
         )
-        new_adapter = AVAILABLE_ADAPTERS[adapter_label]
+        new_adapter = available_adapters[adapter_label]
 
         use_parallel = st.checkbox(
             "⚡ Parallel 3-Angle Opening (MultiChainComparison)",
@@ -262,6 +292,7 @@ def render_sidebar_configuration() -> tuple:
         if (
             new_gen_model != st.session_state.selected_model
             or new_eval_model != st.session_state.evaluator_model
+            or free_only != st.session_state.free_models_only
             or new_adapter != st.session_state.adapter
             or use_parallel != st.session_state.use_parallel_angles
             or enable_streaming != st.session_state.enable_streaming
@@ -269,6 +300,7 @@ def render_sidebar_configuration() -> tuple:
             or use_cache != st.session_state.use_cache
             or iterations != st.session_state.iterations
             or patience != st.session_state.patience
+            or new_platform_id != st.session_state.platform_id
             or new_active != st.session_state.active_platforms
             or new_persona_id != st.session_state.persona_id
             or new_language != st.session_state.language
@@ -276,6 +308,7 @@ def render_sidebar_configuration() -> tuple:
             SessionStateManager.update(
                 selected_model=new_gen_model,
                 evaluator_model=new_eval_model,
+                free_models_only=free_only,
                 adapter=new_adapter,
                 use_parallel_angles=use_parallel,
                 enable_streaming=enable_streaming,
@@ -283,6 +316,7 @@ def render_sidebar_configuration() -> tuple:
                 use_cache=use_cache,
                 iterations=int(iterations),
                 patience=int(patience),
+                platform_id=new_platform_id,
                 active_platforms=new_active,
                 persona_id=new_persona_id,
                 language=new_language,
@@ -302,6 +336,7 @@ def render_sidebar_configuration() -> tuple:
                     active_platforms=new_active,
                     persona_id=new_persona_id,
                     language=new_language,
+                    free_models_only=free_only,
                 )
             )
 
@@ -374,6 +409,17 @@ def main() -> None:
         with col1:
             st.subheader(f"Concept / Draft Input — {active_platform.name}")
 
+            # Apply pending input transfer (e.g. from Cascade 'Deep Optimize') BEFORE text_area renders
+            if st.session_state.get("_pending_input") is not None:
+                st.session_state.main_text_input = st.session_state._pending_input
+                st.session_state._pending_input = None
+
+            if (
+                st.session_state.get("last_error")
+                and not st.session_state.optimization_running
+            ):
+                st.error(st.session_state.last_error)
+
             def on_history_select() -> None:
                 if st.session_state.history_selector:
                     st.session_state.main_text_input = st.session_state.history_selector
@@ -420,13 +466,13 @@ def main() -> None:
                 "🎙️ Your Voice / Style Examples (Optional)", expanded=False
             ):
                 st.text_area(
-                    "Paste 2–3 of your best past posts (separated by blank lines or ---):",
+                    "Paste 2–3 of your best past posts (separated by a line with ---):",
                     placeholder="Example post 1...\n\n---\n\nExample post 2...",
                     height=110,
                     key="style_examples_text",
                 )
 
-            btn_col1, btn_col2, btn_col3, btn_col4 = st.columns([2, 1.5, 1.5, 1])
+            btn_col1, btn_col2, btn_col3 = st.columns([2, 1.5, 1.5])
             can_start = (
                 bool(input_text.strip())
                 and len(active_categories) > 0
@@ -452,13 +498,6 @@ def main() -> None:
                 rerun_clicked = st.button(
                     "🔄 Fresh Seed", width="stretch", disabled=not can_start
                 )
-            with btn_col4:
-                if st.button(
-                    "⏹ Stop",
-                    width="stretch",
-                    disabled=not st.session_state.optimization_running,
-                ):
-                    st.session_state.stop_requested = True
 
             # Handle Smart Route click
             if route_clicked and input_text.strip():
@@ -494,6 +533,24 @@ def main() -> None:
                     st.session_state.thread_length = (
                         st.session_state.route_recommendation.suggested_parts
                     )
+                save_settings(
+                    build_settings_dict(
+                        selected_model=gen_model,
+                        evaluator_model=eval_model,
+                        iterations=iterations,
+                        patience=patience,
+                        use_cache=bool(st.session_state.use_cache),
+                        adapter=adapter_key,
+                        use_parallel_angles=use_parallel,
+                        enable_streaming=enable_streaming,
+                        use_compiled_voice=bool(st.session_state.use_compiled_voice),
+                        platform_id=switched_anchor,
+                        active_platforms=active_platforms,
+                        persona_id=active_persona.id,
+                        language=output_language,
+                        free_models_only=bool(st.session_state.free_models_only),
+                    )
+                )
                 SessionStateManager.reset_optimization_state()
                 st.rerun()
 
@@ -580,7 +637,27 @@ def main() -> None:
                         else str(drafted_content)
                     )
                     st.session_state.platform_id = target_pid
-                    st.session_state.main_text_input = seed_text
+                    st.session_state._pending_input = seed_text
+                    save_settings(
+                        build_settings_dict(
+                            selected_model=gen_model,
+                            evaluator_model=eval_model,
+                            iterations=iterations,
+                            patience=patience,
+                            use_cache=bool(st.session_state.use_cache),
+                            adapter=adapter_key,
+                            use_parallel_angles=use_parallel,
+                            enable_streaming=enable_streaming,
+                            use_compiled_voice=bool(
+                                st.session_state.use_compiled_voice
+                            ),
+                            platform_id=target_pid,
+                            active_platforms=active_platforms,
+                            persona_id=active_persona.id,
+                            language=output_language,
+                            free_models_only=bool(st.session_state.free_models_only),
+                        )
+                    )
                     SessionStateManager.reset_optimization_state()
                     SessionStateManager.update(
                         optimizing_text=seed_text.strip(),
@@ -643,14 +720,14 @@ def main() -> None:
             compiled_loaded = False
 
             if active_platform.kind == "multi":
-                refiner_mod = SurgicalTweetRefinerModule()
+                refiner_mod = SurgicalTweetRefinerModule(platform=active_platform)
                 if active_compiled_voice:
                     compiled_loaded = apply_compiled_profile_to_module(
                         refiner_mod, active_platform.id
                     )
                 optimizer = SurgicalThreadOptimizer(
                     outliner=ThreadOutlineModule(),
-                    drafter=ThreadDrafterModule(),
+                    drafter=ThreadDrafterModule(platform=active_platform),
                     refiner=refiner_mod,
                     evaluator=ThreadEvaluatorModule(),
                     categories=active_categories,
@@ -705,7 +782,7 @@ def main() -> None:
                 )
             except Exception as e:
                 st.session_state.completion_message = ""
-                st.error(f"Optimization failed: {str(e)}")
+                st.session_state.last_error = f"Optimization failed: {str(e)}"
             finally:
                 st.session_state.optimization_running = False
                 st.session_state.stop_requested = False

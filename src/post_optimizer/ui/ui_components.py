@@ -124,6 +124,7 @@ def render_custom_css() -> None:
                 padding: 1rem;
                 border-radius: 6px;
                 line-height: 1.7;
+                white-space: pre-wrap;
             }}
             .diff-del {{
                 background-color: rgba(255, 60, 60, 0.25);
@@ -215,9 +216,11 @@ def render_category_management(platform: PlatformProfile) -> None:
         for i, cat in enumerate(categories):
             col1, col2 = st.columns([4, 1])
             with col1:
+                safe_name = html.escape(cat.name)
+                safe_desc = html.escape(cat.description)
                 st.markdown(
-                    f'<div class="category-item"><strong>{cat.name}</strong> '
-                    f"(w={cat.weight:.1f})<br><small>{cat.description}</small></div>",
+                    f'<div class="category-item"><strong>{safe_name}</strong> '
+                    f"(w={cat.weight:.1f})<br><small>{safe_desc}</small></div>",
                     unsafe_allow_html=True,
                 )
             with col2:
@@ -387,11 +390,16 @@ def render_cascade_section(
         )
     with col_lang:
         lang_labels = list(LANGUAGE_OPTIONS.keys())
+        lang_values = list(LANGUAGE_OPTIONS.values())
+        sidebar_lang = st.session_state.get("language", "auto")
+        default_lang_idx = (
+            lang_values.index(sidebar_lang) if sidebar_lang in lang_values else 0
+        )
         lang_choice = st.selectbox(
             "Cascade language:",
             options=lang_labels,
-            index=0,
-            key="cascade_language_select",
+            index=default_lang_idx,
+            key=f"cascade_language_select_{sidebar_lang}",
         )
         cascade_lang = LANGUAGE_OPTIONS[lang_choice]
     with col_btn:
@@ -415,6 +423,11 @@ def render_cascade_section(
         for draft in cascade_drafts:
             prof = get_platform_profile(draft.platform_id)
             with st.container(border=True):
+                if draft.error:
+                    st.markdown(f"**{prof.name}**")
+                    st.error(f"⚠️ {draft.error}")
+                    continue
+
                 h_col1, h_col2 = st.columns([3, 1])
                 with h_col1:
                     st.markdown(f"**{prof.name}** &nbsp; `{draft.char_info}`")
@@ -622,8 +635,8 @@ def render_score_history(scores_history: List[EvaluationResult]) -> None:
                 if diff < 0
                 else COLOR_NEUTRAL
             )
-            short_cat = truncate_category_display(
-                cat_name, CATEGORY_IMPROVEMENT_MAX_LENGTH
+            short_cat = html.escape(
+                truncate_category_display(cat_name, CATEGORY_IMPROVEMENT_MAX_LENGTH)
             )
             st.markdown(
                 f'<div class="category-item">'
@@ -711,7 +724,7 @@ def render_gepa_trainer_tab(
         )
 
         custom_text = st.text_area(
-            "Add diverse raw concepts or past posts (separated by blank lines or ---):",
+            "Add diverse raw concepts or past posts (separated by a line with ---):",
             placeholder="Raw idea or post #1...\n\n---\n\nRaw idea or post #2...\n\n---\n\nRaw idea or post #3...",
             height=150,
             key="gepa_custom_examples",

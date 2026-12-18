@@ -8,7 +8,7 @@ version = "0.8.0"
 description = "Multi-platform social content optimizer powered by DSPy 3.5, GEPA, and Streamlit."
 requires-python = ">=3.10,<3.15"
 dependencies = [
-    "streamlit>=1.38.0",
+    "streamlit>=1.50.0",
     "dspy>=3.0.0",
     "gepa>=0.0.1",
     "pydantic>=2.0.0",

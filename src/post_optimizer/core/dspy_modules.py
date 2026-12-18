@@ -1,12 +1,14 @@
 """
-DSPy 3.5 signatures and modules for v8 (Multi-Platform Social Content Optimizer):
-- Platform-aware Single Post generation (dspy.Refine + dspy.streamify) & deterministic evaluation
+DSPy 3.5 signatures and modules for Multi-Platform Social Content Optimizer:
+- Deterministic PostValidator hard gate (max_chars, t.co URLs, emoji weight, AI preambles, fold)
+- Platform-aware Single Post generation (deterministic repair loop + live dspy.streamify) & evaluation
 - Platform-aware Multi-Part (X Thread / Instagram Carousel) planning, drafting, surgical refinement & evaluation
-- Parallel Multi-Angle Hook / Draft Exploration (dspy.Parallel + dspy.MultiChainComparison)
-- Smart Content Router (suggests best Anchor & Cascade platforms from raw notes)
-- Parallel Cascade Repurposer (adapts winning Anchor post to other active platforms concurrently)
+- Parallel Multi-Angle Explorer (dspy.Parallel + full-text AngleSynthesis preserving all paragraphs & context)
+- Smart Content Router (normalized platform ID matching)
+- Parallel Cascade Repurposer (validated per-platform adaptation with explicit partial error reporting)
 """
 
+import re
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import dspy
@@ -46,11 +48,263 @@ from post_optimizer.models import (
     RouteRecommendation,
     ThreadBeat,
     TokenUsage,
+    ValidationResult,
 )
 from post_optimizer.platforms import (
     build_platform_context_note,
     get_platform_profile,
 )
+
+# =============================================================================
+# Deterministic PostValidator Hard Gate
+# =============================================================================
+
+
+class PostValidator:
+    """Deterministic platform constraint gate enforced before scoring or accepting outputs."""
+
+    @staticmethod
+    def validate_single(
+        text: str,
+        platform: PlatformProfile,
+        custom_max_chars: Optional[int] = None,
+        strip_numbering: bool = False,
+    ) -> ValidationResult:
+        max_chars = custom_max_chars if custom_max_chars is not None else platform.max_chars
+        cleaned = (
+            strip_leading_numbering(str(text or ""))
+            if strip_numbering
+            else clean_tweet_text(str(text or ""))
+        )
+        errors: List[str] = []
+        warnings: List[str] = []
+
+        if not cleaned:
+            errors.append("Output is empty; emit ONLY the final post text.")
+            return ValidationResult(
+                is_valid=False,
+                effective_length=0,
+                max_chars=max_chars,
+                errors=errors,
+            )
+
+        if has_ai_preamble(cleaned):
+            errors.append(
+                "Contains AI preamble phrase; emit ONLY the post text with no intro label."
+            )
+
+        eff_len = tweet_effective_length(
+            cleaned, counts_urls_as_23=platform.counts_urls_as_23
+        )
+        if eff_len > max_chars:
+            overflow = eff_len - max_chars
+            errors.append(
+                f"Exceeds character limit ({eff_len}/{max_chars} chars); cut at least {overflow} chars without dropping facts."
+            )
+
+        # Unified exact 1.0x Above-the-Fold check (matches UI badge)
+        if platform.hook_fold_chars is not None and platform.kind == "single":
+            first_line_len = len(cleaned.split("\n", 1)[0].strip())
+            if first_line_len > platform.hook_fold_chars:
+                warnings.append(
+                    f"Opening line exceeds fold limit ({first_line_len}/{platform.hook_fold_chars} chars before '...see more')."
+                )
+
+        return ValidationResult(
+            is_valid=len(errors) == 0,
+            effective_length=eff_len,
+            max_chars=max_chars,
+            errors=errors,
+            warnings=warnings,
+        )
+
+    @staticmethod
+    def validate_multi(
+        parts: Sequence[str],
+        platform: PlatformProfile,
+        expected_count: Optional[int] = None,
+        custom_max_chars: Optional[int] = None,
+    ) -> ValidationResult:
+        max_chars = custom_max_chars if custom_max_chars is not None else platform.max_chars
+        errors: List[str] = []
+        warnings: List[str] = []
+
+        cleaned_parts = [
+            strip_leading_numbering(str(p)) for p in (parts or []) if str(p).strip()
+        ]
+        if len(cleaned_parts) < 2:
+            errors.append(
+                f"Expected a multi-part {platform.item_label.lower()} sequence (at least 2 parts), got {len(cleaned_parts)}."
+            )
+            return ValidationResult(
+                is_valid=False,
+                effective_length=0,
+                max_chars=max_chars,
+                errors=errors,
+            )
+
+        if expected_count is not None and len(cleaned_parts) != expected_count:
+            errors.append(
+                f"Expected exactly {expected_count} {platform.item_label.lower()}s, got {len(cleaned_parts)}."
+            )
+
+        max_seen = 0
+        for idx, part in enumerate(cleaned_parts):
+            res = PostValidator.validate_single(
+                part,
+                platform=platform,
+                custom_max_chars=max_chars,
+                strip_numbering=True,
+            )
+            max_seen = max(max_seen, res.effective_length)
+            for err in res.errors:
+                errors.append(f"{platform.item_label} #{idx + 1}: {err}")
+
+        return ValidationResult(
+            is_valid=len(errors) == 0,
+            effective_length=max_seen,
+            max_chars=max_chars,
+            errors=errors,
+            warnings=warnings,
+        )
+
+
+def make_single_post_reward(
+    max_chars: int = TWEET_MAX_LENGTH,
+    counts_urls_as_23: bool = True,
+    hook_fold_chars: Optional[int] = None,
+) -> Callable[[dict, dspy.Prediction], float]:
+    """Unified platform-aware reward function (used by GEPA feedback metric)."""
+
+    def _reward(args: dict, pred: dspy.Prediction) -> float:
+        raw_text = getattr(pred, "improved_tweet", "")
+        text = clean_tweet_text(str(raw_text))
+        if not text:
+            return 0.0
+        if has_ai_preamble(text):
+            return 0.1
+        eff_len = tweet_effective_length(text, counts_urls_as_23=counts_urls_as_23)
+        if eff_len > max_chars:
+            overflow_ratio = min(1.0, (eff_len - max_chars) / max(1, max_chars))
+            return max(0.2, 0.7 - overflow_ratio * 0.5)
+        if hook_fold_chars is not None:
+            first_para = text.split("\n", 1)[0].strip()
+            if len(first_para) > hook_fold_chars:
+                return 0.75
+        return 1.0
+
+    return _reward
+
+
+# =============================================================================
+# Internal Helpers (LM Temp-Preserving Copy, Category Alignment, ID Normalization)
+# =============================================================================
+
+
+def _copy_lm_preserving_temp(lm: Any, rollout_offset: int) -> Any:
+    """Copy an LM with a non-overlapping rollout_id while preserving caller temperature."""
+    kwargs = getattr(lm, "kwargs", {}) or {}
+    base_temp = kwargs.get("temperature")
+    base_rollout = kwargs.get("rollout_id")
+    try:
+        next_rollout = int(base_rollout or 0) + int(rollout_offset)
+    except (TypeError, ValueError):
+        next_rollout = int(rollout_offset)
+
+    copy_kwargs: Dict[str, Any] = {"rollout_id": next_rollout}
+    if base_temp is not None:
+        copy_kwargs["temperature"] = base_temp
+    return lm.copy(**copy_kwargs)
+
+
+def _normalize_cat_key(name: str) -> str:
+    """Normalize category name for name-first alignment."""
+    s = (name or "").strip().lower()
+    s = re.sub(r"^\d+[.)]\s*", "", s)
+    s = re.sub(r"\s*\(weight\s+[\d.]+\).*$", "", s)
+    s = re.sub(r"\s+", " ", s)
+    return s.strip()
+
+
+def _align_category_evaluations(
+    cat_configs: List[CategoryConfig],
+    raw_evals: Sequence[CategoryEvaluation],
+) -> List[CategoryEvaluation]:
+    """Match returned evaluations by normalized category name first, falling back to position."""
+    if not raw_evals or len(raw_evals) != len(cat_configs):
+        raise ValueError(
+            f"Expected {len(cat_configs)} category evaluations, got {len(raw_evals) if raw_evals else 0}"
+        )
+
+    unused_indices = list(range(len(raw_evals)))
+    matched: List[Optional[CategoryEvaluation]] = [None] * len(cat_configs)
+
+    # Pass 1: exact normalized name match
+    for cfg_idx, cat in enumerate(cat_configs):
+        target_key = _normalize_cat_key(cat.name)
+        for raw_idx in list(unused_indices):
+            ev_key = _normalize_cat_key(getattr(raw_evals[raw_idx], "category", ""))
+            if ev_key and ev_key == target_key:
+                matched[cfg_idx] = raw_evals[raw_idx]
+                unused_indices.remove(raw_idx)
+                break
+
+    # Pass 2: prefix / substring match for slightly truncated names
+    for cfg_idx, cat in enumerate(cat_configs):
+        if matched[cfg_idx] is not None:
+            continue
+        target_key = _normalize_cat_key(cat.name)
+        for raw_idx in list(unused_indices):
+            ev_key = _normalize_cat_key(getattr(raw_evals[raw_idx], "category", ""))
+            if ev_key and (ev_key in target_key or target_key in ev_key):
+                matched[cfg_idx] = raw_evals[raw_idx]
+                unused_indices.remove(raw_idx)
+                break
+
+    # Pass 3: positional fallback for any remaining unmatched categories
+    for cfg_idx in range(len(cat_configs)):
+        if matched[cfg_idx] is None and unused_indices:
+            raw_idx = unused_indices.pop(0)
+            matched[cfg_idx] = raw_evals[raw_idx]
+
+    validated: List[CategoryEvaluation] = []
+    for cat, ev in zip(cat_configs, matched):
+        assert ev is not None
+        score = max(MIN_SCORE, min(MAX_SCORE, int(ev.score)))
+        reasoning = (ev.reasoning or "").strip() or "No reasoning provided."
+        validated.append(
+            CategoryEvaluation(
+                category=cat.name,
+                reasoning=reasoning,
+                score=score,
+            )
+        )
+    return validated
+
+
+def _normalize_platform_id(
+    raw_value: Any,
+    active_platform_ids: Sequence[str],
+) -> Optional[str]:
+    """Extract a valid platform_id from noisy LLM strings like '`linkedin_post`: LinkedIn'."""
+    text = str(raw_value or "").strip().strip("`\"'").lower()
+    if not text:
+        return None
+    alias_map = {"single": "x_single", "thread": "x_thread"}
+    candidates = [text]
+    for sep in (":", "—", "-", "(", " "):
+        if sep in text:
+            candidates.append(text.split(sep, 1)[0].strip().strip("`\"'"))
+    for cand in candidates:
+        resolved = alias_map.get(cand, cand)
+        if resolved in active_platform_ids:
+            return resolved
+    # Substring check as last resort
+    for pid in active_platform_ids:
+        if pid in text:
+            return pid
+    return None
+
 
 # =============================================================================
 # DSPy 3.5 Live Streaming Helper (dspy.streamify)
@@ -100,84 +354,6 @@ def run_with_optional_stream(
         pass
 
     return module(**kwargs)
-
-
-# =============================================================================
-# Platform-Aware Reward Functions for dspy.Refine
-# =============================================================================
-
-
-def make_single_post_reward(
-    max_chars: int = TWEET_MAX_LENGTH,
-    counts_urls_as_23: bool = True,
-    hook_fold_chars: Optional[int] = None,
-) -> Callable[[dict, dspy.Prediction], float]:
-    """Reward function enforcing platform character limit, clean output, and optional fold hook."""
-
-    def _reward(args: dict, pred: dspy.Prediction) -> float:
-        raw_text = getattr(pred, "improved_tweet", "")
-        text = clean_tweet_text(str(raw_text))
-        if not text:
-            return 0.0
-        if has_ai_preamble(text):
-            return 0.1
-        eff_len = tweet_effective_length(text, counts_urls_as_23=counts_urls_as_23)
-        if eff_len > max_chars:
-            overflow_ratio = min(1.0, (eff_len - max_chars) / max(1, max_chars))
-            return max(0.2, 0.7 - overflow_ratio * 0.5)
-        # Soft fold check for LinkedIn (210) / Instagram (125)
-        if hook_fold_chars is not None:
-            first_para = text.split("\n", 1)[0].strip()
-            if len(first_para) > int(hook_fold_chars * 1.4):
-                return 0.75
-        return 1.0
-
-    return _reward
-
-
-def tweet_constraints_reward(args: dict, pred: dspy.Prediction) -> float:
-    """Backwards-compatible reward function used by GEPA & default X single mode."""
-    max_chars = int(args.get("max_chars", TWEET_MAX_LENGTH))
-    counts_23 = bool(args.get("counts_urls_as_23", True))
-    fold = args.get("hook_fold_chars")
-    return make_single_post_reward(max_chars, counts_23, fold)(args, pred)
-
-
-def thread_draft_reward(args: dict, pred: dspy.Prediction) -> float:
-    tweets = getattr(pred, "tweets", None)
-    beats = args.get("beats", [])
-    max_chars = int(args.get("max_chars", TWEET_MAX_LENGTH))
-
-    if not isinstance(tweets, list) or not tweets:
-        return 0.0
-    if beats and len(tweets) != len(beats):
-        return 0.2
-
-    valid_count = 0
-    for raw in tweets:
-        cleaned = strip_leading_numbering(str(raw))
-        if not cleaned or has_ai_preamble(cleaned):
-            continue
-        if tweet_effective_length(cleaned, counts_urls_as_23=False) <= max_chars:
-            valid_count += 1
-
-    return valid_count / len(tweets)
-
-
-def surgical_tweet_reward(args: dict, pred: dspy.Prediction) -> float:
-    raw = getattr(pred, "refined_tweet", "")
-    max_chars = int(args.get("max_chars", TWEET_MAX_LENGTH))
-    cleaned = strip_leading_numbering(str(raw))
-
-    if not cleaned:
-        return 0.0
-    if has_ai_preamble(cleaned):
-        return 0.1
-    eff_len = tweet_effective_length(cleaned, counts_urls_as_23=False)
-    if eff_len > max_chars:
-        overflow_ratio = min(1.0, (eff_len - max_chars) / max(1, max_chars))
-        return max(0.2, 0.7 - overflow_ratio * 0.5)
-    return 1.0
 
 
 # =============================================================================
@@ -236,18 +412,23 @@ class ContentRouterModule(dspy.Module):
         )
         self.last_usage = extract_prediction_usage(res)
 
-        raw_anchor = (getattr(res, "recommended_anchor", "") or "").strip().lower()
         anchor = (
-            raw_anchor if raw_anchor in active_platform_ids else active_platform_ids[0]
+            _normalize_platform_id(
+                getattr(res, "recommended_anchor", ""), active_platform_ids
+            )
+            or active_platform_ids[0]
         )
 
         raw_cascade = getattr(res, "recommended_cascade", []) or []
-        cascade = [
-            str(p).strip().lower()
-            for p in raw_cascade
-            if str(p).strip().lower() in active_platform_ids
-            and str(p).strip().lower() != anchor
-        ]
+        if isinstance(raw_cascade, str):
+            raw_cascade = [part.strip() for part in raw_cascade.split(",")]
+
+        cascade: List[str] = []
+        for raw_item in raw_cascade:
+            pid = _normalize_platform_id(raw_item, active_platform_ids)
+            if pid and pid != anchor and pid not in cascade:
+                cascade.append(pid)
+
         if not cascade:
             cascade = [p for p in active_platform_ids if p != anchor][:2]
 
@@ -333,12 +514,13 @@ class MultiPartPlatformRepurpose(dspy.Signature):
 
 
 class CascadeRepurposerModule(dspy.Module):
-    """Repurposes an approved Anchor post into multiple target platforms concurrently via dspy.Parallel."""
+    """Repurposes an approved Anchor post into multiple target platforms concurrently with hard validation."""
 
-    def __init__(self):
+    def __init__(self, repair_attempts: int = 1):
         super().__init__()
         self.single_adapter = dspy.ChainOfThought(SinglePlatformRepurpose)
         self.multi_adapter = dspy.ChainOfThought(MultiPartPlatformRepurpose)
+        self.repair_attempts = repair_attempts
         self.last_usage: TokenUsage = TokenUsage()
 
     def forward(
@@ -367,6 +549,8 @@ class CascadeRepurposerModule(dspy.Module):
 
         exec_pairs = []
         target_profiles: List[PlatformProfile] = []
+        target_examples: List[dspy.Example] = []
+
         for pid in target_platform_ids:
             prof = get_platform_profile(pid)
             target_profiles.append(prof)
@@ -409,28 +593,83 @@ class CascadeRepurposerModule(dspy.Module):
                     "style_examples",
                 )
                 exec_pairs.append((self.single_adapter, ex))
+            target_examples.append(ex)
 
         parallel = dspy.Parallel(
             num_threads=min(4, len(exec_pairs)),
-            max_errors=max(1, len(exec_pairs) - 1),
+            max_errors=len(exec_pairs),
+            return_failed_examples=True,
             provide_traceback=False,
         )
-        raw_results = parallel(exec_pairs)
+        raw_results, _failed_examples, exceptions = parallel(exec_pairs)
 
+        exc_iter = iter(exceptions)
         drafts: List[CascadeDraft] = []
-        for prof, pred in zip(target_profiles, raw_results):
+        active_lm = dspy.settings.lm
+
+        for prof, ex, pred in zip(target_profiles, target_examples, raw_results):
             if pred is None:
+                exc = next(exc_iter, None)
+                err_msg = (
+                    f"Generation failed: {exc}" if exc else "Generation failed unexpectedly."
+                )
+                drafts.append(
+                    CascadeDraft(
+                        platform_id=prof.id,
+                        platform_label=prof.name,
+                        kind=prof.kind,
+                        content=[] if prof.kind == "multi" else "",
+                        language=language,
+                        error=err_msg,
+                    )
+                )
                 continue
+
             self.last_usage = self.last_usage + extract_prediction_usage(pred)
             visual = (getattr(pred, "visual_suggestion", "") or "").strip()
 
             if prof.kind == "multi":
-                raw_parts = getattr(pred, "parts", None) or []
+                per_item_budget = (
+                    prof.max_chars - 7 if prof.id == "x_thread" else prof.max_chars
+                )
                 cleaned_parts = [
-                    strip_leading_numbering(str(p)) for p in raw_parts if str(p).strip()
+                    strip_leading_numbering(str(p))
+                    for p in (getattr(pred, "parts", None) or [])
+                    if str(p).strip()
                 ]
-                if not cleaned_parts:
+                val = PostValidator.validate_multi(
+                    cleaned_parts,
+                    platform=prof,
+                    expected_count=None,
+                    custom_max_chars=per_item_budget,
+                )
+                if not val.is_valid and self.repair_attempts > 0:
+                    repaired_parts, repaired_visual, repair_val = self._repair_multi(
+                        ex=ex,
+                        prof=prof,
+                        per_item_budget=per_item_budget,
+                        feedback=val.feedback_line(),
+                        active_lm=active_lm,
+                    )
+                    if repair_val.is_valid:
+                        cleaned_parts = repaired_parts
+                        visual = repaired_visual or visual
+                        val = repair_val
+
+                if not val.is_valid:
+                    drafts.append(
+                        CascadeDraft(
+                            platform_id=prof.id,
+                            platform_label=prof.name,
+                            kind="multi",
+                            content=[],
+                            visual_suggestion=visual,
+                            language=language,
+                            error=f"Constraint validation failed: {val.feedback_line()}",
+                        )
+                    )
                     continue
+
                 drafts.append(
                     CascadeDraft(
                         platform_id=prof.id,
@@ -444,8 +683,33 @@ class CascadeRepurposerModule(dspy.Module):
                 )
             else:
                 text = clean_tweet_text(str(getattr(pred, "adapted_content", "")))
-                if not text:
+                val = PostValidator.validate_single(text, platform=prof)
+                if not val.is_valid and self.repair_attempts > 0:
+                    repaired_text, repaired_visual, repair_val = self._repair_single(
+                        ex=ex,
+                        prof=prof,
+                        feedback=val.feedback_line(),
+                        active_lm=active_lm,
+                    )
+                    if repair_val.is_valid:
+                        text = repaired_text
+                        visual = repaired_visual or visual
+                        val = repair_val
+
+                if not val.is_valid:
+                    drafts.append(
+                        CascadeDraft(
+                            platform_id=prof.id,
+                            platform_label=prof.name,
+                            kind="single",
+                            content="",
+                            visual_suggestion=visual,
+                            language=language,
+                            error=f"Constraint validation failed: {val.feedback_line()}",
+                        )
+                    )
                     continue
+
                 eff = platform_effective_length(text, prof)
                 drafts.append(
                     CascadeDraft(
@@ -461,9 +725,89 @@ class CascadeRepurposerModule(dspy.Module):
 
         return drafts
 
+    def _repair_single(
+        self,
+        ex: dspy.Example,
+        prof: PlatformProfile,
+        feedback: str,
+        active_lm: Any,
+    ) -> Tuple[str, str, ValidationResult]:
+        kwargs = dict(ex.inputs())
+        kwargs["platform_rules"] = (
+            f"{kwargs['platform_rules']}\nCRITICAL REPAIR REQUIREMENT: {feedback}"
+        )
+        try:
+            if active_lm is not None:
+                repair_lm = _copy_lm_preserving_temp(active_lm, 1)
+                with dspy.context(lm=repair_lm):
+                    pred = self.single_adapter(**kwargs)
+            else:
+                pred = self.single_adapter(**kwargs)
+            self.last_usage = self.last_usage + extract_prediction_usage(pred)
+            text = clean_tweet_text(str(getattr(pred, "adapted_content", "")))
+            visual = (getattr(pred, "visual_suggestion", "") or "").strip()
+            return text, visual, PostValidator.validate_single(text, platform=prof)
+        except Exception as e:
+            return (
+                "",
+                "",
+                ValidationResult(
+                    is_valid=False,
+                    max_chars=prof.max_chars,
+                    errors=[f"Repair failed: {e}"],
+                ),
+            )
+
+    def _repair_multi(
+        self,
+        ex: dspy.Example,
+        prof: PlatformProfile,
+        per_item_budget: int,
+        feedback: str,
+        active_lm: Any,
+    ) -> Tuple[List[str], str, ValidationResult]:
+        kwargs = dict(ex.inputs())
+        kwargs["platform_rules"] = (
+            f"{kwargs['platform_rules']}\nCRITICAL REPAIR REQUIREMENT: {feedback}"
+        )
+        try:
+            if active_lm is not None:
+                repair_lm = _copy_lm_preserving_temp(active_lm, 1)
+                with dspy.context(lm=repair_lm):
+                    pred = self.multi_adapter(**kwargs)
+            else:
+                pred = self.multi_adapter(**kwargs)
+            self.last_usage = self.last_usage + extract_prediction_usage(pred)
+            parts = [
+                strip_leading_numbering(str(p))
+                for p in (getattr(pred, "parts", None) or [])
+                if str(p).strip()
+            ]
+            visual = (getattr(pred, "visual_suggestion", "") or "").strip()
+            return (
+                parts,
+                visual,
+                PostValidator.validate_multi(
+                    parts,
+                    platform=prof,
+                    expected_count=None,
+                    custom_max_chars=per_item_budget,
+                ),
+            )
+        except Exception as e:
+            return (
+                [],
+                "",
+                ValidationResult(
+                    is_valid=False,
+                    max_chars=per_item_budget,
+                    errors=[f"Repair failed: {e}"],
+                ),
+            )
+
 
 # =============================================================================
-# Parallel Multi-Angle Explorer (dspy.Parallel + dspy.MultiChainComparison)
+# Parallel Multi-Angle Explorer (dspy.Parallel + Full-Text AngleSynthesis)
 # =============================================================================
 
 
@@ -482,32 +826,41 @@ class AngleTweetDraft(dspy.Signature):
     )
     max_chars: int = dspy.InputField(desc="Hard maximum effective character count")
     improved_tweet: str = dspy.OutputField(
-        desc="ONLY the drafted post/hook text, strictly <= max_chars, no quotes or numbering"
+        desc="ONLY the drafted post/hook text, strictly <= max_chars, no quotes or preamble"
     )
 
 
 class AngleSynthesis(dspy.Signature):
-    """Compare the candidate drafts produced from different angles and synthesize the single
-    strongest, punchiest, most human post/hook. Preserve all real facts from input_text,
-    avoid AI clichés, and strictly obey max_chars. Output ONLY the winning text."""
+    """Compare the FULL multi-line candidate_drafts produced from different angles and synthesize
+    the single strongest, punchiest, most human post/hook. Preserve ALL paragraphs and structure
+    appropriate for the platform, follow every platform rule, persona, and language directive in
+    style_examples, preserve all real facts from input_text, avoid AI clichés, and strictly obey
+    max_chars. Output ONLY the winning text."""
 
     input_text: str = dspy.InputField(desc="Original concept or hook beat")
+    candidate_drafts: str = dspy.InputField(
+        desc="Full multi-line candidate drafts from each explored angle"
+    )
     categories: List[str] = dspy.InputField(
         desc="Numbered evaluation criteria and weights"
     )
+    style_examples: str = dspy.InputField(
+        desc="Platform rules, persona, language, and optional author style examples"
+    )
     max_chars: int = dspy.InputField(desc="Hard maximum effective character count")
     improved_tweet: str = dspy.OutputField(
-        desc="ONLY the single best synthesized post/hook text, strictly <= max_chars, no quotes or numbering"
+        desc="ONLY the single best synthesized post/hook text, strictly <= max_chars, no quotes or preamble"
     )
 
 
 class ParallelAngleExplorerModule(dspy.Module):
-    """Runs 3 creative angles concurrently via dspy.Parallel, then synthesizes via dspy.MultiChainComparison."""
+    """Runs 3 creative angles concurrently via dspy.Parallel, then synthesizes full multi-line drafts."""
 
     def __init__(self, angles: Optional[List[str]] = None):
         super().__init__()
         self.angles = angles or list(HOOK_ANGLES)
         self.angle_drafter = dspy.ChainOfThought(AngleTweetDraft)
+        self.synthesizer = dspy.ChainOfThought(AngleSynthesis)
         self.last_usage: TokenUsage = TokenUsage()
         self.last_candidates: List[Dict[str, str]] = []
 
@@ -519,9 +872,21 @@ class ParallelAngleExplorerModule(dspy.Module):
         platform_context: str = "",
         max_chars: int = TWEET_MAX_LENGTH,
         counts_urls_as_23: bool = True,
+        platform: Optional[PlatformProfile] = None,
+        strip_numbering: bool = False,
     ) -> Tuple[str, List[Dict[str, str]]]:
         self.last_usage = TokenUsage()
         self.last_candidates = []
+
+        target_platform = platform or PlatformProfile(
+            id="x_single" if counts_urls_as_23 else "custom",
+            name="Target Platform",
+            short_label="Target",
+            icon="",
+            kind="multi" if strip_numbering else "single",
+            max_chars=max_chars,
+            counts_urls_as_23=counts_urls_as_23,
+        )
 
         cat_configs = normalize_categories(categories)
         formatted_cats = format_categories_for_prompt(cat_configs)
@@ -549,78 +914,93 @@ class ParallelAngleExplorerModule(dspy.Module):
         )
         raw_results = parallel(exec_pairs)
 
-        valid_preds: List[dspy.Prediction] = []
+        valid_drafts: List[Tuple[str, str]] = []
+        fallback_non_empty: List[Tuple[str, str]] = []
         candidates_meta: List[Dict[str, str]] = []
+
         for angle, pred in zip(self.angles, raw_results):
             if pred is None:
                 continue
             self.last_usage = self.last_usage + extract_prediction_usage(pred)
-            tweet_text = strip_leading_numbering(
-                str(getattr(pred, "improved_tweet", ""))
+            raw_text = str(getattr(pred, "improved_tweet", ""))
+            post_text = (
+                strip_leading_numbering(raw_text)
+                if strip_numbering
+                else clean_tweet_text(raw_text)
             )
-            if not tweet_text or has_ai_preamble(tweet_text):
+            if not post_text:
                 continue
-            pred.improved_tweet = tweet_text
-            if not hasattr(pred, "rationale"):
-                pred.rationale = getattr(
-                    pred, "reasoning", f"Drafted with angle: {angle}"
-                )
-            valid_preds.append(pred)
-            eff = tweet_effective_length(
-                tweet_text, counts_urls_as_23=counts_urls_as_23
+
+            angle_label = angle.split("—")[0].strip()
+            val = PostValidator.validate_single(
+                post_text,
+                platform=target_platform,
+                custom_max_chars=max_chars,
+                strip_numbering=strip_numbering,
             )
             candidates_meta.append(
                 {
-                    "angle": angle.split("—")[0].strip(),
-                    "draft": tweet_text,
-                    "chars": f"{eff}/{max_chars}",
+                    "angle": angle_label,
+                    "draft": post_text,
+                    "chars": f"{val.effective_length}/{max_chars}",
                 }
             )
+            if val.is_valid:
+                valid_drafts.append((angle_label, post_text))
+            elif not has_ai_preamble(post_text):
+                fallback_non_empty.append((angle_label, post_text))
 
         self.last_candidates = candidates_meta
 
-        if not valid_preds:
+        pool = valid_drafts or fallback_non_empty
+        if not pool:
             raise RuntimeError(
                 "Parallel angle exploration produced no valid candidates."
             )
 
-        if len(valid_preds) == 1:
-            return valid_preds[0].improved_tweet, candidates_meta
+        if len(valid_drafts) == 1 and not fallback_non_empty:
+            return valid_drafts[0][1], candidates_meta
 
-        synthesizer = dspy.MultiChainComparison(AngleSynthesis, M=len(valid_preds))
-        synth_pred = synthesizer(
-            completions=valid_preds,
+        # Pass FULL multi-line drafts into AngleSynthesis (never truncating to line 1)
+        formatted_candidates = "\n\n---\n\n".join(
+            f"[Angle {idx + 1}: {label}]\n{draft}"
+            for idx, (label, draft) in enumerate(pool)
+        )
+        synth_pred = self.synthesizer(
             input_text=input_text,
+            candidate_drafts=formatted_candidates,
             categories=formatted_cats,
+            style_examples=style_text,
             max_chars=max_chars,
         )
         self.last_usage = self.last_usage + extract_prediction_usage(synth_pred)
 
-        best_tweet = strip_leading_numbering(
-            str(getattr(synth_pred, "improved_tweet", ""))
+        raw_best = str(getattr(synth_pred, "improved_tweet", ""))
+        best_post = (
+            strip_leading_numbering(raw_best)
+            if strip_numbering
+            else clean_tweet_text(raw_best)
         )
-        if (
-            best_tweet
-            and not has_ai_preamble(best_tweet)
-            and tweet_effective_length(best_tweet, counts_urls_as_23=counts_urls_as_23)
-            <= max_chars
-        ):
-            return best_tweet, candidates_meta
+        best_val = PostValidator.validate_single(
+            best_post,
+            platform=target_platform,
+            custom_max_chars=max_chars,
+            strip_numbering=strip_numbering,
+        )
+        if best_val.is_valid:
+            return best_post, candidates_meta
 
-        for pred in valid_preds:
-            if (
-                tweet_effective_length(
-                    pred.improved_tweet, counts_urls_as_23=counts_urls_as_23
-                )
-                <= max_chars
-            ):
-                return pred.improved_tweet, candidates_meta
+        # Deterministic hard-gate fallback to first strictly valid angle candidate
+        if valid_drafts:
+            return valid_drafts[0][1], candidates_meta
 
-        return valid_preds[0].improved_tweet, candidates_meta
+        raise RuntimeError(
+            f"All parallel angle candidates violated platform constraints: {best_val.feedback_line()}"
+        )
 
 
 # =============================================================================
-# Single Post Signatures & Modules (100% compatible with v7 GEPA JSON profiles)
+# Single Post Signatures & Modules (100% compatible with GEPA JSON profiles)
 # =============================================================================
 
 
@@ -654,9 +1034,10 @@ class TweetGenerator(dspy.Signature):
 
 
 class TweetEvaluator(dspy.Signature):
-    """Critically evaluate tweet_text against each numbered category for the target platform.
-    Compare fairly against current_best_tweet when provided, ensure semantic fidelity to original_text,
-    penalize generic AI phrasing, and return one CategoryEvaluation per category in the exact same order.
+    """Critically evaluate tweet_text against each numbered category for the target platform
+    described in platform_context. Compare fairly against current_best_tweet when provided,
+    ensure semantic fidelity to original_text, enforce language and persona compliance,
+    penalize generic AI phrasing, and return one CategoryEvaluation per category in order.
     Do NOT penalize a candidate for keeping the same core message/facts as original_text or
     current_best_tweet; score it strictly on how clearly, punchily, and naturally it expresses them."""
 
@@ -670,13 +1051,16 @@ class TweetEvaluator(dspy.Signature):
     categories: List[str] = dspy.InputField(
         desc="Exact numbered list of evaluation categories"
     )
+    platform_context: str = dspy.InputField(
+        desc="Target platform rules, char/fold limits, persona, and required output language"
+    )
     evaluations: List[CategoryEvaluation] = dspy.OutputField(
         desc=f"Exactly one CategoryEvaluation per input category in order, with concrete reasoning and integer score ({MIN_SCORE}-{MAX_SCORE})"
     )
 
 
 class TweetGeneratorModule(dspy.Module):
-    """Platform-aware Single Post generator with live dspy.streamify and dspy.Refine fallback."""
+    """Platform-aware Single Post generator with live dspy.streamify and deterministic constraint repair."""
 
     def __init__(
         self,
@@ -686,27 +1070,12 @@ class TweetGeneratorModule(dspy.Module):
         super().__init__()
         self.platform = platform or get_platform_profile("x_single")
         self.base_generate = dspy.ChainOfThought(TweetGenerator)
-        self.refine_attempts = refine_attempts
-        self._reward_fn = make_single_post_reward(
-            max_chars=self.platform.max_chars,
-            counts_urls_as_23=self.platform.counts_urls_as_23,
-            hook_fold_chars=self.platform.hook_fold_chars,
-        )
-        self.generate = dspy.Refine(
-            module=self.base_generate,
-            N=refine_attempts,
-            reward_fn=self._reward_fn,
-            threshold=1.0,
-        )
+        self.refine_attempts = max(1, int(refine_attempts))
         self.last_usage: TokenUsage = TokenUsage()
 
     def rebuild_refine(self) -> None:
-        self.generate = dspy.Refine(
-            module=self.base_generate,
-            N=self.refine_attempts,
-            reward_fn=self._reward_fn,
-            threshold=1.0,
-        )
+        """Retained as a no-op for backwards compatibility with GEPA profile loaders."""
+        return None
 
     def forward(
         self,
@@ -723,47 +1092,78 @@ class TweetGeneratorModule(dspy.Module):
         self.last_usage = TokenUsage()
         try:
             cat_configs = normalize_categories(categories)
-            call_kwargs = dict(
+            base_failures = format_failed_attempts(failed_attempts or [])
+            base_kwargs = dict(
                 input_text=input_text,
                 categories=format_categories_for_prompt(cat_configs),
                 current_tweet=current_tweet,
                 previous_evaluation=format_evaluation_for_generator(
                     previous_evaluation
                 ),
-                failed_attempts=format_failed_attempts(failed_attempts or []),
+                failed_attempts=base_failures,
                 style_examples=format_style_examples(
                     style_examples, platform_context=platform_context
                 ),
             )
 
-            if enable_streaming and on_stream_chunk is not None:
-                streamed_pred = run_with_optional_stream(
-                    self.base_generate,
-                    field_name="improved_tweet",
-                    on_stream_chunk=on_stream_chunk,
-                    enable_streaming=True,
-                    **call_kwargs,
-                )
-                self.last_usage = self.last_usage + extract_prediction_usage(
-                    streamed_pred
-                )
-                if self._reward_fn({}, streamed_pred) >= 1.0:
-                    post = clean_tweet_text(streamed_pred.improved_tweet)
-                    if post:
-                        return post
+            active_lm = dspy.settings.lm
+            best_valid_with_warning: Optional[str] = None
+            last_validation: Optional[ValidationResult] = None
+            repair_notes: List[str] = []
 
-            result = self.generate(**call_kwargs)
-            self.last_usage = self.last_usage + extract_prediction_usage(result)
-            post = clean_tweet_text(result.improved_tweet)
-            if not post:
-                raise ValueError("Generator returned empty content")
-            return post
+            for attempt in range(self.refine_attempts):
+                call_kwargs = dict(base_kwargs)
+                if repair_notes:
+                    call_kwargs["failed_attempts"] = (
+                        f"{base_failures}\n" + "\n".join(repair_notes)
+                        if base_failures != "None yet."
+                        else "\n".join(repair_notes)
+                    )
+
+                if attempt == 0 and enable_streaming and on_stream_chunk is not None:
+                    pred = run_with_optional_stream(
+                        self.base_generate,
+                        field_name="improved_tweet",
+                        on_stream_chunk=on_stream_chunk,
+                        enable_streaming=True,
+                        **call_kwargs,
+                    )
+                elif attempt > 0 and active_lm is not None:
+                    repair_lm = _copy_lm_preserving_temp(active_lm, attempt)
+                    with dspy.context(lm=repair_lm):
+                        pred = self.base_generate(**call_kwargs)
+                else:
+                    pred = self.base_generate(**call_kwargs)
+
+                self.last_usage = self.last_usage + extract_prediction_usage(pred)
+                post = clean_tweet_text(str(getattr(pred, "improved_tweet", "")))
+                val = PostValidator.validate_single(post, platform=self.platform)
+                last_validation = val
+
+                if val.is_valid and not val.warnings:
+                    return post
+                if val.is_valid and best_valid_with_warning is None:
+                    best_valid_with_warning = post
+
+                repair_notes.append(
+                    f"- Repair Attempt #{attempt + 1} failed constraint: {val.feedback_line()}"
+                )
+
+            if best_valid_with_warning is not None:
+                return best_valid_with_warning
+
+            reason = (
+                last_validation.feedback_line()
+                if last_validation is not None
+                else "Generator returned empty content"
+            )
+            raise ValueError(f"Generated post failed platform constraints: {reason}")
         except Exception as e:
             raise RuntimeError(f"{ERROR_GENERATION}: {str(e)}") from e
 
 
 class TweetEvaluatorModule(dspy.Module):
-    """Deterministic, weighted structured evaluation with strict validation."""
+    """Deterministic, platform-aware weighted structured evaluation with name-first alignment."""
 
     def __init__(self, max_retries: int = EVALUATOR_MAX_RETRIES):
         super().__init__()
@@ -777,11 +1177,16 @@ class TweetEvaluatorModule(dspy.Module):
         categories: Sequence[Union[CategoryConfig, str]],
         original_text: str = "",
         current_best_tweet: str = "",
+        platform_context: str = "",
     ) -> EvaluationResult:
         self.last_usage = TokenUsage()
         cat_configs = normalize_categories(categories)
         formatted_cats = format_categories_for_prompt(cat_configs)
         weights = [cat.weight for cat in cat_configs]
+        effective_ctx = (
+            platform_context.strip()
+            or "Evaluate clarity, authenticity, and value for the target social post."
+        )
 
         last_error: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
@@ -796,6 +1201,7 @@ class TweetEvaluatorModule(dspy.Module):
                             current_best_tweet=current_best_tweet,
                             tweet_text=tweet_text,
                             categories=formatted_cats,
+                            platform_context=effective_ctx,
                         )
                 else:
                     result = self.evaluate(
@@ -803,27 +1209,11 @@ class TweetEvaluatorModule(dspy.Module):
                         current_best_tweet=current_best_tweet,
                         tweet_text=tweet_text,
                         categories=formatted_cats,
+                        platform_context=effective_ctx,
                     )
 
                 self.last_usage = self.last_usage + extract_prediction_usage(result)
-                raw_evals = result.evaluations
-                if not raw_evals or len(raw_evals) != len(cat_configs):
-                    raise ValueError(
-                        f"Expected {len(cat_configs)} category evaluations, got {len(raw_evals) if raw_evals else 0}"
-                    )
-
-                validated: List[CategoryEvaluation] = []
-                for cat, ev in zip(cat_configs, raw_evals):
-                    score = max(MIN_SCORE, min(MAX_SCORE, int(ev.score)))
-                    reasoning = (ev.reasoning or "").strip() or "No reasoning provided."
-                    validated.append(
-                        CategoryEvaluation(
-                            category=cat.name,
-                            reasoning=reasoning,
-                            score=score,
-                        )
-                    )
-
+                validated = _align_category_evaluations(cat_configs, result.evaluations)
                 return EvaluationResult(evaluations=validated, weights=weights)
             except Exception as e:
                 last_error = e
@@ -918,7 +1308,8 @@ class SurgicalTweetRefiner(dspy.Signature):
 
 class ThreadEvaluator(dspy.Signature):
     """Evaluate a complete multi-part post (X Thread or Instagram Carousel) across the numbered
-    categories, checking hook strength, part-to-part transitions, pacing, and payoff fidelity.
+    categories for the target platform described in platform_context, checking hook strength,
+    part-to-part transitions, pacing, persona/language fidelity, and payoff.
     Identify the SINGLE weakest part (0-based weakest_tweet_index) and give an actionable
     critique so the next iteration can surgically improve only that part."""
 
@@ -934,6 +1325,9 @@ class ThreadEvaluator(dspy.Signature):
     )
     categories: List[str] = dspy.InputField(
         desc="Exact numbered list of evaluation categories"
+    )
+    platform_context: str = dspy.InputField(
+        desc="Target platform rules, char limits, persona, and required output language"
     )
     evaluations: List[CategoryEvaluation] = dspy.OutputField(
         desc=f"Exactly one CategoryEvaluation per input category in order, score ({MIN_SCORE}-{MAX_SCORE})"
@@ -999,25 +1393,21 @@ class ThreadOutlineModule(dspy.Module):
 
 
 class ThreadDrafterModule(dspy.Module):
-    def __init__(self, refine_attempts: int = REFINE_MAX_ATTEMPTS):
+    """Multi-part drafter with deterministic constraint validation and temp-preserving repair."""
+
+    def __init__(
+        self,
+        refine_attempts: int = REFINE_MAX_ATTEMPTS,
+        platform: Optional[PlatformProfile] = None,
+    ):
         super().__init__()
+        self.platform = platform or get_platform_profile("x_thread")
         self.base_draft = dspy.ChainOfThought(ThreadDrafter)
-        self.refine_attempts = refine_attempts
-        self.draft = dspy.Refine(
-            module=self.base_draft,
-            N=refine_attempts,
-            reward_fn=thread_draft_reward,
-            threshold=1.0,
-        )
+        self.refine_attempts = max(1, int(refine_attempts))
         self.last_usage: TokenUsage = TokenUsage()
 
     def rebuild_refine(self) -> None:
-        self.draft = dspy.Refine(
-            module=self.base_draft,
-            N=self.refine_attempts,
-            reward_fn=thread_draft_reward,
-            threshold=1.0,
-        )
+        return None
 
     def forward(
         self,
@@ -1028,47 +1418,85 @@ class ThreadDrafterModule(dspy.Module):
         platform_context: str = "",
     ) -> List[str]:
         self.last_usage = TokenUsage()
-        result = self.draft(
-            input_text=input_text,
-            beats=beats,
-            max_chars=max_chars,
-            style_examples=format_style_examples(
-                style_examples, platform_context=platform_context
-            ),
+        base_style = format_style_examples(
+            style_examples, platform_context=platform_context
         )
-        self.last_usage = extract_prediction_usage(result)
-        cleaned = [
-            strip_leading_numbering(str(t))
-            for t in (result.tweets or [])
-            if str(t).strip()
-        ]
-        if len(cleaned) < 2:
-            raise RuntimeError(
-                "ThreadDrafterModule failed to generate a valid multi-part post."
+        active_lm = dspy.settings.lm
+        repair_notes: List[str] = []
+        last_val: Optional[ValidationResult] = None
+
+        for attempt in range(self.refine_attempts):
+            style_payload = (
+                f"{base_style}\n\nCRITICAL REPAIR REQUIREMENTS:\n"
+                + "\n".join(repair_notes)
+                if repair_notes
+                else base_style
             )
-        return cleaned
+            call_kwargs = dict(
+                input_text=input_text,
+                beats=beats,
+                max_chars=max_chars,
+                style_examples=style_payload,
+            )
+            if attempt > 0 and active_lm is not None:
+                repair_lm = _copy_lm_preserving_temp(active_lm, attempt)
+                with dspy.context(lm=repair_lm):
+                    result = self.base_draft(**call_kwargs)
+            else:
+                result = self.base_draft(**call_kwargs)
+
+            self.last_usage = self.last_usage + extract_prediction_usage(result)
+            cleaned = [
+                strip_leading_numbering(str(t))
+                for t in (result.tweets or [])
+                if str(t).strip()
+            ]
+            val = PostValidator.validate_multi(
+                cleaned,
+                platform=self.platform,
+                expected_count=len(beats),
+                custom_max_chars=max_chars,
+            )
+            last_val = val
+            if val.is_valid:
+                return cleaned
+            repair_notes.append(f"- Attempt #{attempt + 1}: {val.feedback_line()}")
+
+        # If exact count mismatched but every part itself is valid and >= 2 parts, check relaxed count
+        if (
+            last_val is not None
+            and len(cleaned) >= 2
+            and PostValidator.validate_multi(
+                cleaned,
+                platform=self.platform,
+                expected_count=None,
+                custom_max_chars=max_chars,
+            ).is_valid
+        ):
+            return cleaned
+
+        reason = last_val.feedback_line() if last_val else "Unknown drafting failure"
+        raise RuntimeError(
+            f"ThreadDrafterModule failed platform constraints: {reason}"
+        )
 
 
 class SurgicalTweetRefinerModule(dspy.Module):
-    def __init__(self, refine_attempts: int = REFINE_MAX_ATTEMPTS):
+    """Single-slot refiner with live streaming and deterministic temp-preserving repair."""
+
+    def __init__(
+        self,
+        refine_attempts: int = REFINE_MAX_ATTEMPTS,
+        platform: Optional[PlatformProfile] = None,
+    ):
         super().__init__()
+        self.platform = platform or get_platform_profile("x_thread")
         self.base_refine = dspy.ChainOfThought(SurgicalTweetRefiner)
-        self.refine_attempts = refine_attempts
-        self.refine = dspy.Refine(
-            module=self.base_refine,
-            N=refine_attempts,
-            reward_fn=surgical_tweet_reward,
-            threshold=1.0,
-        )
+        self.refine_attempts = max(1, int(refine_attempts))
         self.last_usage: TokenUsage = TokenUsage()
 
     def rebuild_refine(self) -> None:
-        self.refine = dspy.Refine(
-            module=self.base_refine,
-            N=self.refine_attempts,
-            reward_fn=surgical_tweet_reward,
-            threshold=1.0,
-        )
+        return None
 
     def forward(
         self,
@@ -1086,43 +1514,73 @@ class SurgicalTweetRefinerModule(dspy.Module):
         enable_streaming: bool = False,
     ) -> str:
         self.last_usage = TokenUsage()
-        call_kwargs = dict(
+        base_failures = format_failed_attempts(failed_attempts or [])
+        base_kwargs = dict(
             original_text=original_text,
             beat=beat,
             prev_tweet=prev_tweet,
             target_tweet=target_tweet,
             next_tweet=next_tweet,
             critique=critique,
-            failed_attempts=format_failed_attempts(failed_attempts or []),
+            failed_attempts=base_failures,
             style_examples=format_style_examples(
                 style_examples, platform_context=platform_context
             ),
             max_chars=max_chars,
         )
 
-        if enable_streaming and on_stream_chunk is not None:
-            streamed_pred = run_with_optional_stream(
-                self.base_refine,
-                field_name="refined_tweet",
-                on_stream_chunk=on_stream_chunk,
-                enable_streaming=True,
-                **call_kwargs,
-            )
-            self.last_usage = self.last_usage + extract_prediction_usage(streamed_pred)
-            if surgical_tweet_reward({"max_chars": max_chars}, streamed_pred) >= 1.0:
-                refined = strip_leading_numbering(streamed_pred.refined_tweet)
-                if refined:
-                    return refined
+        active_lm = dspy.settings.lm
+        repair_notes: List[str] = []
+        last_val: Optional[ValidationResult] = None
 
-        result = self.refine(**call_kwargs)
-        self.last_usage = self.last_usage + extract_prediction_usage(result)
-        refined = strip_leading_numbering(result.refined_tweet)
-        if not refined:
-            raise RuntimeError("SurgicalTweetRefinerModule returned empty text.")
-        return refined
+        for attempt in range(self.refine_attempts):
+            call_kwargs = dict(base_kwargs)
+            if repair_notes:
+                call_kwargs["failed_attempts"] = (
+                    f"{base_failures}\n" + "\n".join(repair_notes)
+                    if base_failures != "None yet."
+                    else "\n".join(repair_notes)
+                )
+
+            if attempt == 0 and enable_streaming and on_stream_chunk is not None:
+                pred = run_with_optional_stream(
+                    self.base_refine,
+                    field_name="refined_tweet",
+                    on_stream_chunk=on_stream_chunk,
+                    enable_streaming=True,
+                    **call_kwargs,
+                )
+            elif attempt > 0 and active_lm is not None:
+                repair_lm = _copy_lm_preserving_temp(active_lm, attempt)
+                with dspy.context(lm=repair_lm):
+                    pred = self.base_refine(**call_kwargs)
+            else:
+                pred = self.base_refine(**call_kwargs)
+
+            self.last_usage = self.last_usage + extract_prediction_usage(pred)
+            refined = strip_leading_numbering(str(getattr(pred, "refined_tweet", "")))
+            val = PostValidator.validate_single(
+                refined,
+                platform=self.platform,
+                custom_max_chars=max_chars,
+                strip_numbering=True,
+            )
+            last_val = val
+            if val.is_valid:
+                return refined
+            repair_notes.append(
+                f"- Repair Attempt #{attempt + 1} failed constraint: {val.feedback_line()}"
+            )
+
+        reason = last_val.feedback_line() if last_val else "Empty refinement output"
+        raise RuntimeError(
+            f"SurgicalTweetRefinerModule failed platform constraints: {reason}"
+        )
 
 
 class ThreadEvaluatorModule(dspy.Module):
+    """Platform-aware multi-part evaluator with name-first category alignment."""
+
     def __init__(self, max_retries: int = EVALUATOR_MAX_RETRIES):
         super().__init__()
         self.evaluate = dspy.ChainOfThought(ThreadEvaluator)
@@ -1136,6 +1594,7 @@ class ThreadEvaluatorModule(dspy.Module):
         original_text: str = "",
         current_best_thread: Optional[List[str]] = None,
         item_label: str = "Part",
+        platform_context: str = "",
     ) -> EvaluationResult:
         self.last_usage = TokenUsage()
         cat_configs = normalize_categories(categories)
@@ -1150,6 +1609,10 @@ class ThreadEvaluatorModule(dspy.Module):
             format_thread_for_prompt(current_best_thread, item_label=item_label)
             if current_best_thread
             else ""
+        )
+        effective_ctx = (
+            platform_context.strip()
+            or "Evaluate hook strength, transitions, pacing, and payoff for this multi-part post."
         )
 
         last_error: Optional[Exception] = None
@@ -1166,6 +1629,7 @@ class ThreadEvaluatorModule(dspy.Module):
                             candidate_thread=formatted_candidate,
                             tweet_count=tweet_count,
                             categories=formatted_cats,
+                            platform_context=effective_ctx,
                         )
                 else:
                     result = self.evaluate(
@@ -1174,26 +1638,11 @@ class ThreadEvaluatorModule(dspy.Module):
                         candidate_thread=formatted_candidate,
                         tweet_count=tweet_count,
                         categories=formatted_cats,
+                        platform_context=effective_ctx,
                     )
 
                 self.last_usage = self.last_usage + extract_prediction_usage(result)
-                raw_evals = result.evaluations
-                if not raw_evals or len(raw_evals) != len(cat_configs):
-                    raise ValueError(
-                        f"Expected {len(cat_configs)} evaluations, got {len(raw_evals) if raw_evals else 0}"
-                    )
-
-                validated: List[CategoryEvaluation] = []
-                for cat, ev in zip(cat_configs, raw_evals):
-                    score = max(MIN_SCORE, min(MAX_SCORE, int(ev.score)))
-                    reasoning = (ev.reasoning or "").strip() or "No reasoning provided."
-                    validated.append(
-                        CategoryEvaluation(
-                            category=cat.name,
-                            reasoning=reasoning,
-                            score=score,
-                        )
-                    )
+                validated = _align_category_evaluations(cat_configs, result.evaluations)
 
                 raw_idx = int(getattr(result, "weakest_tweet_index", 0))
                 clamped_idx = max(0, min(tweet_count - 1, raw_idx))

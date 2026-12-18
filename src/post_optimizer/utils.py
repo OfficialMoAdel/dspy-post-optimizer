@@ -4,7 +4,10 @@ and history persistence (v8).
 """
 
 import json
+import logging
 import os
+import tempfile
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import dspy
@@ -12,13 +15,14 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from post_optimizer.constants import (
+    AVAILABLE_ADAPTERS,
     AVAILABLE_MODELS,
     CATEGORIES_FILE,
-    DATA_DIR,
     DEFAULT_ACTIVE_PLATFORMS,
     DEFAULT_ADAPTER,
     DEFAULT_ENABLE_STREAMING,
     DEFAULT_EVALUATOR_MODEL,
+    DEFAULT_FREE_MODELS_ONLY,
     DEFAULT_ITERATIONS,
     DEFAULT_LANGUAGE,
     DEFAULT_MODEL,
@@ -53,19 +57,68 @@ from post_optimizer.helpers import is_valid_tweet, normalize_categories, tweet_e
 from post_optimizer.models import CategoryConfig, OptimizationRecord
 from post_optimizer.platforms import PLATFORM_PROFILES, get_platform_profile
 
+logger = logging.getLogger(__name__)
+
 load_dotenv(ENV_FILE)
+
+_ADAPTER_ATTR_MAP: Dict[str, str] = {
+    "xml": "XMLAdapter",
+    "json": "JSONAdapter",
+    "chat": "ChatAdapter",
+}
+
+
+def get_available_adapters() -> Dict[str, str]:
+    """Return only DSPy adapters actually exported by the installed dspy package."""
+    available = {
+        label: key
+        for label, key in AVAILABLE_ADAPTERS.items()
+        if key in _ADAPTER_ATTR_MAP and hasattr(dspy, _ADAPTER_ATTR_MAP[key])
+    }
+    if not available:
+        return {"ChatAdapter (Legacy Markers)": "chat"}
+    return available
+
+
+def is_free_model_id(model_id: str) -> bool:
+    """Return True if an OpenRouter model ID refers to a free-tier model."""
+    lower = (model_id or "").strip().lower()
+    return lower == "openrouter/openrouter/free" or lower.endswith(":free")
+
+
+def _atomic_write_json(path: str, payload: Any, ensure_ascii: bool = False) -> None:
+    """Atomically write JSON to disk via temp file + os.replace to prevent corruption."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Optional[str] = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(target.parent),
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = tmp_file.name
+            json.dump(payload, tmp_file, indent=2, ensure_ascii=ensure_ascii)
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+        os.replace(tmp_path, str(target))
+    except Exception:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
 
 
 def get_dspy_adapter(adapter_key: str = DEFAULT_ADAPTER) -> Any:
     key = (adapter_key or DEFAULT_ADAPTER).lower().strip()
-    if key == "xml" and hasattr(dspy, "XMLAdapter"):
-        return dspy.XMLAdapter()
-    if key == "baml" and hasattr(dspy, "BAMLAdapter"):
-        return dspy.BAMLAdapter()
-    if key == "json" and hasattr(dspy, "JSONAdapter"):
-        return dspy.JSONAdapter()
-    if key == "chat" and hasattr(dspy, "ChatAdapter"):
-        return dspy.ChatAdapter()
+    attr = _ADAPTER_ATTR_MAP.get(key)
+    if attr and hasattr(dspy, attr):
+        return getattr(dspy, attr)()
     if hasattr(dspy, "XMLAdapter"):
         return dspy.XMLAdapter()
     return dspy.ChatAdapter()
@@ -261,18 +314,14 @@ def save_all_platform_categories(
             pid: [cat.model_dump() for cat in normalize_categories(cats)]
             for pid, cats in platform_categories.items()
         }
-        os.makedirs(DATA_DIR, exist_ok=True)
-        with open(PLATFORM_CATEGORIES_FILE, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2, ensure_ascii=False)
+        _atomic_write_json(PLATFORM_CATEGORIES_FILE, payload, ensure_ascii=False)
     except Exception as e:
         st.error(f"{ERROR_SAVE_CATEGORIES}: {str(e)}")
 
 
 def save_settings(settings: Dict[str, Any]) -> None:
     try:
-        os.makedirs(DATA_DIR, exist_ok=True)
-        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-            json.dump(settings, f, indent=2)
+        _atomic_write_json(SETTINGS_FILE, settings, ensure_ascii=False)
     except Exception as e:
         st.error(f"{ERROR_SAVE_SETTINGS}: {str(e)}")
 
@@ -292,6 +341,7 @@ def get_default_settings() -> Dict[str, Any]:
         "active_platforms": list(DEFAULT_ACTIVE_PLATFORMS),
         "persona_id": DEFAULT_PERSONA_ID,
         "language": DEFAULT_LANGUAGE,
+        "free_models_only": DEFAULT_FREE_MODELS_ONLY,
     }
 
 
@@ -314,8 +364,22 @@ def load_settings() -> Dict[str, Any]:
                 merged["active_platforms"] = valid_active
                 if merged.get("platform_id") not in valid_active:
                     merged["platform_id"] = valid_active[0]
+                # Ensure saved adapter is actually supported
+                valid_adapters = set(get_available_adapters().values())
+                if merged.get("adapter") not in valid_adapters:
+                    merged["adapter"] = DEFAULT_ADAPTER
+                # Never silently clobber saved paid models due to default free_models_only=True
+                has_paid_model = not is_free_model_id(
+                    str(merged.get("selected_model", ""))
+                ) or not is_free_model_id(str(merged.get("evaluator_model", "")))
+                if has_paid_model:
+                    merged["free_models_only"] = False
                 return merged
         defaults = get_default_settings()
+        if not is_free_model_id(defaults["selected_model"]) or not is_free_model_id(
+            defaults["evaluator_model"]
+        ):
+            defaults["free_models_only"] = False
         save_settings(defaults)
         return defaults
     except Exception as e:
@@ -325,9 +389,7 @@ def load_settings() -> Dict[str, Any]:
 
 def save_input_history(history: List[str]) -> None:
     try:
-        os.makedirs(DATA_DIR, exist_ok=True)
-        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(history, f, indent=2, ensure_ascii=False)
+        _atomic_write_json(HISTORY_FILE, history, ensure_ascii=False)
     except Exception as e:
         st.error(f"{ERROR_SAVE_HISTORY}: {str(e)}")
 
@@ -354,32 +416,52 @@ def add_to_input_history(history: List[str], new_input: str) -> List[str]:
 
 
 def load_optimization_history() -> List[OptimizationRecord]:
+    if not os.path.exists(OPTIMIZATION_HISTORY_FILE):
+        return []
     try:
-        if os.path.exists(OPTIMIZATION_HISTORY_FILE):
-            with open(OPTIMIZATION_HISTORY_FILE, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-            if isinstance(raw, list):
-                records: List[OptimizationRecord] = []
-                for item in raw:
-                    if isinstance(item, dict):
-                        if "platform_id" not in item:
-                            legacy_mode = item.get("mode", "single")
-                            item["platform_id"] = (
-                                "x_thread" if legacy_mode == "thread" else "x_single"
-                            )
-                        records.append(OptimizationRecord(**item))
-                return records
-    except Exception:
-        pass
-    return []
+        with open(OPTIMIZATION_HISTORY_FILE, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception as e:
+        logger.warning("Failed to parse optimization history JSON: %s", e)
+        return []
+
+    if not isinstance(raw, list):
+        return []
+
+    records: List[OptimizationRecord] = []
+    skipped = 0
+    for idx, item in enumerate(raw):
+        if not isinstance(item, dict):
+            skipped += 1
+            continue
+        try:
+            item_copy = dict(item)
+            if "platform_id" not in item_copy:
+                legacy_mode = item_copy.get("mode", "single")
+                item_copy["platform_id"] = (
+                    "x_thread" if legacy_mode == "thread" else "x_single"
+                )
+            records.append(OptimizationRecord(**item_copy))
+        except Exception as e:
+            skipped += 1
+            logger.warning(
+                "Skipping malformed optimization history entry #%d: %s", idx, e
+            )
+
+    if skipped > 0:
+        logger.warning(
+            "Skipped %d malformed record(s) while loading %s; preserved %d valid record(s).",
+            skipped,
+            OPTIMIZATION_HISTORY_FILE,
+            len(records),
+        )
+    return records
 
 
 def save_optimization_history(records: List[OptimizationRecord]) -> None:
     try:
         payload = [rec.model_dump() for rec in records[:MAX_OPTIMIZATION_HISTORY_ITEMS]]
-        os.makedirs(DATA_DIR, exist_ok=True)
-        with open(OPTIMIZATION_HISTORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2, ensure_ascii=False)
+        _atomic_write_json(OPTIMIZATION_HISTORY_FILE, payload, ensure_ascii=False)
     except Exception as e:
         st.error(f"Failed to save optimization history: {str(e)}")
 
@@ -393,6 +475,8 @@ def add_optimization_record(
 
 
 __all__ = [
+    "get_available_adapters",
+    "is_free_model_id",
     "get_dspy_adapter",
     "fetch_openrouter_models",
     "get_dspy_lm",

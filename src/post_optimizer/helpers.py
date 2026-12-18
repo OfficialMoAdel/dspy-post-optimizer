@@ -6,6 +6,7 @@ platform-aware length checks, category normalization, diffing, and formatting (v
 import difflib
 import html
 import re
+import unicodedata
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from post_optimizer.constants import (
@@ -13,6 +14,7 @@ from post_optimizer.constants import (
     DEFAULT_ACTIVE_PLATFORMS,
     DEFAULT_ADAPTER,
     DEFAULT_ENABLE_STREAMING,
+    DEFAULT_FREE_MODELS_ONLY,
     DEFAULT_LANGUAGE,
     DEFAULT_PARALLEL_ANGLES,
     DEFAULT_PERSONA_ID,
@@ -31,21 +33,26 @@ from post_optimizer.models import (
     TokenUsage,
 )
 
-URL_REGEX = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
+URL_REGEX = re.compile(r"https?://[^\s<>\"'()]+|www\.[^\s<>\"'()]+", re.IGNORECASE)
+URL_TRAILING_PUNCT = ".,!?;:]}"
 LEADING_NUM_REGEX = re.compile(
     r"^\s*(?:\d+/\d+|\d+[.)]|Slide\s+\d+[:.)\-]?)\s*", re.IGNORECASE
 )
+NUMBERED_LIST_LINE2_REGEX = re.compile(r"\n\s*2[.)]\s")
 ARABIC_CHAR_REGEX = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]")
 
 
 def is_rtl_text(text: str) -> bool:
-    """Detect whether text is primarily Arabic/RTL for clean card rendering."""
+    """Detect whether text is primarily Arabic/RTL using alphabetic character ratio."""
     if not text:
         return False
     arabic_chars = len(ARABIC_CHAR_REGEX.findall(text))
-    return arabic_chars >= 4 or (
-        len(text) > 0 and arabic_chars / max(1, len(text)) > 0.15
-    )
+    if arabic_chars == 0:
+        return False
+    total_alpha = sum(1 for ch in text if ch.isalpha())
+    if total_alpha == 0:
+        return False
+    return (arabic_chars / total_alpha) > 0.25
 
 
 def _get_dspy_global_history() -> Optional[List[Any]]:
@@ -211,19 +218,54 @@ def normalize_categories(
 def clean_tweet_text(tweet: str) -> str:
     text = (tweet or "").strip()
     if len(text) >= 2 and text[0] == text[-1] and text[0] in ('"', "'"):
-        text = text[1:-1].strip()
+        quote = text[0]
+        inner = text[1:-1]
+        # Strip only true outer wrapper quotes (not '"Hello" and "World"')
+        if quote not in inner:
+            text = inner.strip()
     return text
+
+
+def _x_weighted_char_length(text: str) -> int:
+    """Count characters using X's weighted rules (emojis/CJK/wide chars count as 2)."""
+    total = 0
+    for ch in text:
+        cp = ord(ch)
+        if (
+            cp >= 0x10000
+            or 0x2600 <= cp <= 0x27BF
+            or unicodedata.east_asian_width(ch) in ("W", "F")
+        ):
+            total += 2
+        else:
+            total += 1
+    return total
 
 
 def tweet_effective_length(tweet: str, counts_urls_as_23: bool = True) -> int:
     text = clean_tweet_text(tweet)
     if not counts_urls_as_23:
         return len(text)
-    urls = URL_REGEX.findall(text)
-    if not urls:
-        return len(text)
-    without_urls = URL_REGEX.sub("", text)
-    return len(without_urls) + len(urls) * TWITTER_URL_LENGTH
+
+    # Replace each URL (excluding trailing sentence punctuation) while preserving trailing punctuation length
+    parts: List[str] = []
+    url_count = 0
+    last_end = 0
+    for match in URL_REGEX.finditer(text):
+        raw_url = match.group(0)
+        trimmed_url = raw_url.rstrip(URL_TRAILING_PUNCT)
+        trailing = raw_url[len(trimmed_url) :]
+        parts.append(text[last_end : match.start()])
+        if trimmed_url:
+            url_count += 1
+            parts.append(trailing)
+        else:
+            parts.append(raw_url)
+        last_end = match.end()
+    parts.append(text[last_end:])
+
+    non_url_text = "".join(parts)
+    return _x_weighted_char_length(non_url_text) + url_count * TWITTER_URL_LENGTH
 
 
 def platform_effective_length(
@@ -265,7 +307,11 @@ def thread_tweet_max_length(
 
 
 def strip_leading_numbering(tweet: str) -> str:
-    return LEADING_NUM_REGEX.sub("", clean_tweet_text(tweet)).strip()
+    cleaned = clean_tweet_text(tweet)
+    # Preserve genuine numbered lists (e.g. "1. First\n2. Second")
+    if re.match(r"^\s*1[.)]\s", cleaned) and NUMBERED_LIST_LINE2_REGEX.search(cleaned):
+        return cleaned
+    return LEADING_NUM_REGEX.sub("", cleaned).strip()
 
 
 def format_categories_for_prompt(categories: List[CategoryConfig]) -> List[str]:
@@ -315,9 +361,10 @@ def format_style_examples(
 
 
 def parse_style_examples_text(raw_text: str) -> List[str]:
+    """Split pasted style examples strictly on explicit '---' lines so multi-paragraph posts stay intact."""
     if not raw_text or not raw_text.strip():
         return []
-    blocks = re.split(r"\n\s*---\s*\n|\n\s*\n", raw_text.strip())
+    blocks = re.split(r"(?:^|\n)\s*---\s*(?:\n|$)", raw_text.strip())
     return [b.strip() for b in blocks if b.strip()]
 
 
@@ -350,26 +397,66 @@ def format_thread_for_export(
 
 
 def render_word_diff_html(original: str, optimized: str) -> str:
-    orig_words = original.split()
-    opt_words = optimized.split()
-    matcher = difflib.SequenceMatcher(None, orig_words, opt_words)
+    """Word-level HTML diff that preserves line breaks and paragraph structure."""
+    token_re = re.compile(r"\S+|\n+")
+    orig_tokens = token_re.findall(original)
+    opt_tokens = token_re.findall(optimized)
+    matcher = difflib.SequenceMatcher(None, orig_tokens, opt_tokens)
+
+    def _join_tokens(tokens: Sequence[str]) -> str:
+        out: List[str] = []
+        for tok in tokens:
+            if tok.startswith("\n"):
+                out.append(tok)
+            else:
+                if out and not out[-1].endswith("\n"):
+                    out.append(" ")
+                out.append(tok)
+        return "".join(out)
+
     parts: List[str] = []
+
+    def _append_chunk(chunk_html: str, starts_with_nl: bool) -> None:
+        if parts and not starts_with_nl and not parts[-1].endswith("\n"):
+            parts.append(" ")
+        parts.append(chunk_html)
+
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
-            parts.append(html.escape(" ".join(orig_words[i1:i2])))
+            raw = _join_tokens(orig_tokens[i1:i2])
+            _append_chunk(html.escape(raw), raw.startswith("\n"))
         elif tag == "delete":
-            removed = html.escape(" ".join(orig_words[i1:i2]))
-            parts.append(f'<span class="diff-del">{removed}</span>')
+            raw = _join_tokens(orig_tokens[i1:i2])
+            if raw.strip():
+                _append_chunk(
+                    f'<span class="diff-del">{html.escape(raw)}</span>',
+                    raw.startswith("\n"),
+                )
+            else:
+                parts.append(raw)
         elif tag == "insert":
-            added = html.escape(" ".join(opt_words[j1:j2]))
-            parts.append(f'<span class="diff-add">{added}</span>')
+            raw = _join_tokens(opt_tokens[j1:j2])
+            if raw.strip():
+                _append_chunk(
+                    f'<span class="diff-add">{html.escape(raw)}</span>',
+                    raw.startswith("\n"),
+                )
+            else:
+                parts.append(raw)
         elif tag == "replace":
-            removed = html.escape(" ".join(orig_words[i1:i2]))
-            added = html.escape(" ".join(opt_words[j1:j2]))
-            parts.append(
-                f'<span class="diff-del">{removed}</span> <span class="diff-add">{added}</span>'
-            )
-    return " ".join(parts)
+            rem = _join_tokens(orig_tokens[i1:i2])
+            add = _join_tokens(opt_tokens[j1:j2])
+            if rem.strip():
+                _append_chunk(
+                    f'<span class="diff-del">{html.escape(rem)}</span>',
+                    rem.startswith("\n"),
+                )
+            if add.strip():
+                _append_chunk(
+                    f'<span class="diff-add">{html.escape(add)}</span>',
+                    add.startswith("\n"),
+                )
+    return "".join(parts)
 
 
 def build_settings_dict(
@@ -386,6 +473,7 @@ def build_settings_dict(
     active_platforms: Optional[List[str]] = None,
     persona_id: str = DEFAULT_PERSONA_ID,
     language: str = DEFAULT_LANGUAGE,
+    free_models_only: bool = DEFAULT_FREE_MODELS_ONLY,
 ) -> Dict[str, Any]:
     return {
         "selected_model": selected_model,
@@ -401,6 +489,7 @@ def build_settings_dict(
         "active_platforms": active_platforms or list(DEFAULT_ACTIVE_PLATFORMS),
         "persona_id": persona_id,
         "language": language,
+        "free_models_only": free_models_only,
     }
 
 

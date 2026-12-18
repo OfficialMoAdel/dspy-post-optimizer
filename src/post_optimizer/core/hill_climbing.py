@@ -20,6 +20,7 @@ from post_optimizer.constants import (
 )
 from post_optimizer.core.dspy_modules import (
     ParallelAngleExplorerModule,
+    PostValidator,
     SurgicalTweetRefinerModule,
     ThreadDrafterModule,
     ThreadEvaluatorModule,
@@ -48,6 +49,24 @@ from post_optimizer.models import (
     TokenUsage,
 )
 from post_optimizer.platforms import get_platform_profile
+
+_FATAL_ERROR_MARKERS = (
+    "401",
+    "402",
+    "unauthorized",
+    "invalid api key",
+    "invalid_api_key",
+    "insufficient credits",
+    "insufficient_quota",
+    "openrouter_api_key",
+    "authenticationerror",
+)
+
+
+def _is_fatal_api_error(exc: Exception) -> bool:
+    """Detect auth/billing errors that cannot recover via retries."""
+    msg = f"{type(exc).__name__}: {exc}".lower()
+    return any(marker in msg for marker in _FATAL_ERROR_MARKERS)
 
 
 class HillClimbingOptimizer:
@@ -107,7 +126,7 @@ class HillClimbingOptimizer:
                 GENERATOR_BASE_TEMPERATURE + patience_counter * GENERATOR_TEMP_STEP, 2
             ),
         )
-        rollout_id = self.run_seed * 1000 + iteration
+        rollout_id = self.run_seed * 10000 + iteration * 10
         return self.generator_lm.copy(temperature=temp, rollout_id=rollout_id), temp
 
     def _evaluate(
@@ -123,6 +142,7 @@ class HillClimbingOptimizer:
                 categories=self.categories,
                 original_text=original_text,
                 current_best_tweet=current_best_tweet,
+                platform_context=self.platform_context,
             )
         usage = collect_lm_history_usage(
             snap, self.evaluator_lm, fallback_usage=self.evaluator.last_usage
@@ -194,6 +214,8 @@ class HillClimbingOptimizer:
                         platform_context=self.platform_context,
                         max_chars=self.platform.max_chars,
                         counts_urls_as_23=self.platform.counts_urls_as_23,
+                        platform=self.platform,
+                        strip_numbering=False,
                     )
                     fb_usage = self.angle_explorer.last_usage
                 else:
@@ -214,6 +236,11 @@ class HillClimbingOptimizer:
                     fb_usage = self.generator.last_usage
 
             gen_usage = collect_lm_history_usage(snap, step_lm, fallback_usage=fb_usage)
+            first_val = PostValidator.validate_single(first_post, platform=self.platform)
+            if not first_val.is_valid:
+                raise RuntimeError(
+                    f"Initial draft failed platform constraints: {first_val.feedback_line()}"
+                )
             self._emit_status("🧪 Evaluating initial draft...")
             first_score, eval_usage = self._evaluate(
                 tweet_text=first_post,
@@ -282,6 +309,8 @@ class HillClimbingOptimizer:
                             platform_context=self.platform_context,
                             max_chars=self.platform.max_chars,
                             counts_urls_as_23=self.platform.counts_urls_as_23,
+                            platform=self.platform,
+                            strip_numbering=False,
                         )
                         fb_usage = self.angle_explorer.last_usage
                     else:
@@ -305,6 +334,15 @@ class HillClimbingOptimizer:
                     snap, step_lm, fallback_usage=fb_usage
                 )
 
+                # Hard PostValidator gate before scoring or promoting candidate
+                cand_val = PostValidator.validate_single(
+                    candidate_post, platform=self.platform
+                )
+                if not cand_val.is_valid:
+                    raise ValueError(
+                        f"Candidate rejected by PostValidator: {cand_val.feedback_line()}"
+                    )
+
                 evaluator_inputs = {
                     "original_text": initial_text,
                     "current_best_tweet": best_post,
@@ -319,7 +357,9 @@ class HillClimbingOptimizer:
                     current_best_tweet=best_post,
                 )
 
-                is_improvement = candidate_score > best_score
+                is_improvement = (
+                    candidate_score.weighted_score() > best_score.weighted_score()
+                )
 
                 if is_improvement:
                     best_post = candidate_post
@@ -372,7 +412,10 @@ class HillClimbingOptimizer:
                     parallel_candidates=parallel_cands,
                     generator_inputs=generator_inputs,
                     evaluator_inputs={},
+                    error=str(e),
                 )
+                if _is_fatal_api_error(e):
+                    break
 
             if patience_counter >= self.patience:
                 break
@@ -448,7 +491,7 @@ class SurgicalThreadOptimizer:
                 GENERATOR_BASE_TEMPERATURE + patience_counter * GENERATOR_TEMP_STEP, 2
             ),
         )
-        rollout_id = self.run_seed * 1000 + iteration
+        rollout_id = self.run_seed * 10000 + iteration * 10
         return self.generator_lm.copy(temperature=temp, rollout_id=rollout_id), temp
 
     def _evaluate(
@@ -465,6 +508,7 @@ class SurgicalThreadOptimizer:
                 original_text=original_text,
                 current_best_thread=current_best_thread,
                 item_label=self.platform.item_label,
+                platform_context=self.platform_context,
             )
         usage = collect_lm_history_usage(
             snap, self.evaluator_lm, fallback_usage=self.evaluator.last_usage
@@ -537,14 +581,28 @@ class SurgicalThreadOptimizer:
                         platform_context=self.platform_context,
                         max_chars=self.max_chars,
                         counts_urls_as_23=self.platform.counts_urls_as_23,
+                        platform=self.platform,
+                        strip_numbering=True,
                     )
                     if strong_hook:
-                        best_thread[0] = strong_hook
-                except Exception:
-                    pass
+                        hook_val = PostValidator.validate_single(
+                            strong_hook,
+                            platform=self.platform,
+                            custom_max_chars=self.max_chars,
+                            strip_numbering=True,
+                        )
+                        if hook_val.is_valid:
+                            best_thread[0] = strong_hook
+                except Exception as e:
+                    self._emit_status(
+                        f"⚠️ Parallel hook exploration skipped ({e}); keeping drafted {label} #1."
+                    )
 
         step0_gen_usage = collect_lm_history_usage(snap0, step_lm)
 
+        # Align beats length with best_thread while preserving hook/payoff roles
+        if len(beats) > len(best_thread):
+            beats = beats[: len(best_thread)]
         while len(beats) < len(best_thread):
             idx = len(beats)
             beats.append(
@@ -555,6 +613,10 @@ class SurgicalThreadOptimizer:
                     transition_goal="Maintain flow with adjacent parts.",
                 )
             )
+        if beats:
+            beats[0].role = "hook"
+            if len(beats) > 1:
+                beats[-1].role = "payoff"
 
         self._emit_status(
             f"🧪 Evaluating initial {self.platform.short_label} & pinpointing weakest {label.lower()}..."
@@ -655,6 +717,18 @@ class SurgicalThreadOptimizer:
                     snap, step_lm, fallback_usage=self.refiner.last_usage
                 )
 
+                # Hard PostValidator gate before scoring or accepting refined slot
+                slot_val = PostValidator.validate_single(
+                    refined_part,
+                    platform=self.platform,
+                    custom_max_chars=self.max_chars,
+                    strip_numbering=True,
+                )
+                if not slot_val.is_valid:
+                    raise ValueError(
+                        f"Refined {label} #{target_idx + 1} rejected by PostValidator: {slot_val.feedback_line()}"
+                    )
+
                 candidate_thread = list(best_thread)
                 candidate_thread[target_idx] = refined_part
 
@@ -677,7 +751,9 @@ class SurgicalThreadOptimizer:
                     current_best_thread=best_thread,
                 )
 
-                is_improvement = candidate_score > best_score
+                is_improvement = (
+                    candidate_score.weighted_score() > best_score.weighted_score()
+                )
 
                 if is_improvement:
                     best_thread = candidate_thread
@@ -733,7 +809,10 @@ class SurgicalThreadOptimizer:
                     step_usage=ref_usage,
                     generator_inputs=generator_inputs,
                     evaluator_inputs={},
+                    error=str(e),
                 )
+                if _is_fatal_api_error(e):
+                    break
 
             if patience_counter >= self.patience:
                 break

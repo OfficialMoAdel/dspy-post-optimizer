@@ -86,10 +86,12 @@ AVAILABLE_MODELS: Dict[str, str] = {
 DEFAULT_ADAPTER = "xml"
 AVAILABLE_ADAPTERS: Dict[str, str] = {
     "XMLAdapter (Recommended for Free & Reasoning)": "xml",
-    "BAMLAdapter (Compact Pydantic Schemas)": "baml",
     "JSONAdapter (Strict JSON Mode)": "json",
     "ChatAdapter (Legacy Markers)": "chat",
 }
+
+# Model catalog filter default
+DEFAULT_FREE_MODELS_ONLY = True
 
 # DSPy 3.5 Feature Defaults
 DEFAULT_PARALLEL_ANGLES = True
@@ -130,15 +132,25 @@ DEFAULT_USE_CACHE = True
 AI_PREAMBLE_PREFIXES: List[str] = [
     "here is your",
     "here's your",
+    "here is a ",
+    "here's a ",
     "here is an improved",
     "here's an improved",
     "sure! here",
     "sure, here",
+    "certainly! here",
+    "certainly, here",
+    "of course! here",
     "tweet:",
     "post:",
     "caption:",
     "إليك المنشور",
+    "إليك التغريدة",
+    "إليك الثريد",
     "تفضل المنشور",
+    "تفضل التغريدة",
+    "بالتأكيد! إليك",
+    "بالتأكيد، إليك",
 ]
 
 # Legacy Default Weighted Evaluation Categories (X Single & Thread)
@@ -201,8 +213,6 @@ PAGE_LAYOUT = "wide"
 HISTORY_RECENT_INDICATOR = "🕐 "
 HISTORY_RECENT_COUNT = 3
 HISTORY_TRUNCATE_LENGTH = 75
-SIDEBAR_COL_CATEGORY = 4
-SIDEBAR_COL_DELETE = 1
 MAIN_COL_INPUT = 2
 MAIN_COL_STATS = 1
 CHART_HEIGHT = 400
@@ -213,8 +223,6 @@ CATEGORY_DISPLAY_TRUNCATION = "..."
 CATEGORY_IMPROVEMENT_MAX_LENGTH = 50
 
 # Error Messages
-ERROR_PARSING = "Evaluation parsing mismatch"
-ERROR_VALIDATION = "Evaluation validation error"
 ERROR_GENERATION = "Content generation failed"
 ERROR_EVALUATION = "Content evaluation failed"
 ERROR_DSPy_INIT = "DSPy initialization failed"

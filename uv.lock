@@ -357,7 +357,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6.0" },
-    { name = "streamlit", specifier = ">=1.38.0" },
+    { name = "streamlit", specifier = ">=1.50.0" },
 ]
 provides-extras = ["dev"]
 

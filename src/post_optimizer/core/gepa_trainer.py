@@ -298,12 +298,16 @@ def create_gepa_feedback_metric(
             gold, "original_text", ""
         )
         try:
+            platform_ctx = build_platform_context_note(
+                prof, get_persona_preset("tech_practitioner")
+            )
             with dspy.context(lm=evaluator_lm, adapter=adapter, track_usage=True):
                 eval_res = evaluator_module(
                     tweet_text=raw_out,
                     categories=cat_configs,
                     original_text=orig_text,
                     current_best_tweet="",
+                    platform_context=platform_ctx,
                 )
             normalized_score = round(eval_res.weighted_score() / float(MAX_SCORE), 4)
             feedback_text = format_evaluation_for_generator(eval_res)
