@@ -210,6 +210,7 @@ class ParallelAngleExplorerModule(dspy.Module):
             num_threads=len(exec_pairs),
             max_errors=max(1, len(exec_pairs) - 1),
             provide_traceback=False,
+            disable_progress_bar=True,
         )
         raw_results = parallel(exec_pairs)
 

@@ -104,6 +104,10 @@ class SessionStateManager:
         "steer_notice": "",
         "gepa_custom_examples": "",
         "gepa_last_message": "",
+        "last_ingest_result": None,
+        "campaign_plan": None,
+        "campaign_brief_input": "",
+        "_pending_campaign_brief": None,
     }
 
     @classmethod
@@ -186,6 +190,8 @@ class SessionStateManager:
         st.session_state.input_history = list(input_history)
         st.session_state.optimization_history = list(optimization_history)
         st.session_state.fact_vault_entries = list(fact_vault_entries)
+        st.session_state.last_ingest_result = None
+        st.session_state.campaign_plan = None
         cls.reset_optimization_state()
 
     @classmethod

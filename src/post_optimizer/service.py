@@ -1,0 +1,776 @@
+"""
+Headless Pure-Python Service Layer (Phase 3 / v11 — zero Streamlit dependency).
+Provides clean, JSON-serializable operations over the decoupled Core Engine and SQLite
+persistence layer so CLI, MCP server, scripts, and future APIs share one single source of truth.
+"""
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
+
+import dspy
+
+from post_optimizer.constants import (
+    DEFAULT_ACTIVE_PLATFORMS,
+    DEFAULT_ARABIC_DIALECT,
+    DEFAULT_CAMPAIGN_ANGLE_IDS,
+    DEFAULT_LANGUAGE,
+    DEFAULT_PERSONA_ID,
+    DEFAULT_PLATFORM_ID,
+    DEFAULT_VOICE_STRATEGY,
+    DEFAULT_WORKSPACE_ID,
+)
+from post_optimizer.core.angles import (
+    PairwiseJudgeModule,
+    PairwiseTournamentOptimizer,
+    ParallelAngleExplorerModule,
+)
+from post_optimizer.core.campaign import (
+    MultiAngleCampaignGeneratorModule,
+    export_campaign_markdown,
+)
+from post_optimizer.core.cascade import CascadeRepurposerModule
+from post_optimizer.core.evaluator import ThreadEvaluatorModule, TweetEvaluatorModule
+from post_optimizer.core.gepa_trainer import (
+    apply_compiled_profile_to_module,
+    get_profile_info,
+)
+from post_optimizer.core.hill_climbing import (
+    HillClimbingOptimizer,
+    SurgicalThreadOptimizer,
+)
+from post_optimizer.core.ingest import (
+    IngestError,
+    enrich_ingest_with_lm,
+    ingest_markdown_text,
+    ingest_uploaded_file,
+    ingest_url,
+)
+from post_optimizer.core.single_generator import TweetGeneratorModule
+from post_optimizer.core.thread_engine import (
+    SurgicalTweetRefinerModule,
+    ThreadDrafterModule,
+    ThreadOutlineModule,
+)
+from post_optimizer.core.validators import PostValidator
+from post_optimizer.core.voice_learning import retrieve_dynamic_few_shot_winners
+from post_optimizer.helpers import (
+    collect_lm_history_usage,
+    detect_ai_slop,
+    find_banned_phrases,
+    format_fact_vault_for_prompt,
+    slugify_workspace_id,
+    snapshot_lm_history,
+)
+from post_optimizer.lm_factory import (
+    create_evaluator_lm,
+    create_isolated_lm,
+    get_dspy_adapter,
+)
+from post_optimizer.models import (
+    FactVaultEntry,
+    IngestResult,
+    OptimizationRecord,
+    Workspace,
+)
+from post_optimizer.platforms import (
+    PLATFORM_PROFILES,
+    build_platform_context_note,
+    get_persona_preset,
+    get_platform_profile,
+)
+from post_optimizer.utils import (
+    ensure_database_migrated,
+    export_database_json,
+    get_workspace,
+    list_facts,
+    list_workspaces,
+    load_all_platform_categories,
+    load_optimization_history,
+    load_settings,
+    save_optimization_history,
+    upsert_fact,
+    upsert_workspace,
+)
+
+
+def _resolve_workspace(workspace_id: Optional[str]) -> Workspace:
+    ensure_database_migrated()
+    ws_id = (workspace_id or "").strip() or DEFAULT_WORKSPACE_ID
+    ws = get_workspace(ws_id)
+    if ws is not None:
+        return ws
+    if ws_id != DEFAULT_WORKSPACE_ID:
+        raise ValueError(f"Workspace '{ws_id}' not found.")
+    fallback = get_workspace(DEFAULT_WORKSPACE_ID)
+    assert fallback is not None
+    return fallback
+
+
+def _resolve_runtime_defaults(
+    workspace: Workspace,
+    platform_id: Optional[str] = None,
+    persona_id: Optional[str] = None,
+    language: Optional[str] = None,
+    arabic_dialect: Optional[str] = None,
+    voice_strategy: Optional[str] = None,
+    model: Optional[str] = None,
+    evaluator_model: Optional[str] = None,
+    adapter_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    settings = load_settings()
+    ws_platforms = list(workspace.active_platforms or DEFAULT_ACTIVE_PLATFORMS)
+    pid = (platform_id or "").strip() or (
+        settings.get("platform_id")
+        if workspace.id == DEFAULT_WORKSPACE_ID
+        else ws_platforms[0]
+    )
+    if pid not in PLATFORM_PROFILES:
+        pid = DEFAULT_PLATFORM_ID
+
+    return {
+        "platform": get_platform_profile(pid),
+        "persona": get_persona_preset(
+            (persona_id or "").strip() or workspace.default_persona or DEFAULT_PERSONA_ID
+        ),
+        "language": (language or "").strip()
+        or str(settings.get("language") or DEFAULT_LANGUAGE),
+        "arabic_dialect": (arabic_dialect or "").strip()
+        or workspace.default_dialect
+        or str(settings.get("arabic_dialect") or DEFAULT_ARABIC_DIALECT),
+        "voice_strategy": (voice_strategy or "").strip()
+        or str(settings.get("voice_strategy") or DEFAULT_VOICE_STRATEGY),
+        "model": (model or "").strip() or str(settings.get("selected_model")),
+        "evaluator_model": (evaluator_model or "").strip()
+        or (model or "").strip()
+        or str(settings.get("evaluator_model") or settings.get("selected_model")),
+        "adapter_key": (adapter_key or "").strip()
+        or str(settings.get("adapter") or "xml"),
+        "use_cache": bool(settings.get("use_cache", True)),
+        "use_compiled_voice": bool(settings.get("use_compiled_voice", True)),
+    }
+
+
+def list_workspaces_payload() -> Dict[str, Any]:
+    ensure_database_migrated()
+    workspaces = list_workspaces()
+    return {
+        "count": len(workspaces),
+        "workspaces": [w.model_dump() for w in workspaces],
+    }
+
+
+def create_workspace_payload(
+    name: str,
+    active_platforms: Optional[Sequence[str]] = None,
+    default_persona: str = DEFAULT_PERSONA_ID,
+    default_dialect: str = DEFAULT_ARABIC_DIALECT,
+) -> Dict[str, Any]:
+    ensure_database_migrated()
+    clean_name = (name or "").strip()
+    if not clean_name:
+        raise ValueError("Workspace name cannot be empty.")
+
+    existing_ids = {w.id for w in list_workspaces()}
+    ws_id = slugify_workspace_id(clean_name)
+    base_id = ws_id
+    suffix = 2
+    while ws_id in existing_ids:
+        ws_id = f"{base_id}_{suffix}"
+        suffix += 1
+
+    valid_platforms = [
+        p for p in (active_platforms or DEFAULT_ACTIVE_PLATFORMS) if p in PLATFORM_PROFILES
+    ] or list(DEFAULT_ACTIVE_PLATFORMS)
+
+    created = upsert_workspace(
+        Workspace(
+            id=ws_id,
+            name=clean_name,
+            active_platforms=valid_platforms,
+            default_persona=default_persona,
+            default_dialect=default_dialect,
+        )
+    )
+    return created.model_dump()
+
+
+def get_fact_vault_payload(
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+) -> Dict[str, Any]:
+    ws = _resolve_workspace(workspace_id)
+    facts = list_facts(workspace_id=ws.id)
+    prompt_block, banned = format_fact_vault_for_prompt(facts)
+    return {
+        "workspace_id": ws.id,
+        "workspace_name": ws.name,
+        "facts_count": len(facts),
+        "banned_phrases": banned,
+        "prompt_grounding": prompt_block,
+        "facts": [f.model_dump() for f in facts],
+    }
+
+
+def add_fact_payload(
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+    category: str = "Product & Features",
+    content: str = "",
+    banned_phrases: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    ws = _resolve_workspace(workspace_id)
+    clean_content = (content or "").strip()
+    clean_banned = [str(p).strip() for p in (banned_phrases or []) if str(p).strip()]
+    if not clean_content and not clean_banned:
+        raise ValueError("Provide fact content or at least one banned phrase.")
+    saved = upsert_fact(
+        FactVaultEntry(
+            workspace_id=ws.id,
+            category=(category or "Product & Features").strip(),
+            content=clean_content,
+            banned_phrases=clean_banned,
+        )
+    )
+    return saved.model_dump()
+
+
+def validate_post_payload(
+    content: Union[str, Sequence[str]],
+    platform_id: str = DEFAULT_PLATFORM_ID,
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+    extra_banned_phrases: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """Deterministic platform constraint + Fact Vault banned_phrases + AI-slop checker ($0)."""
+    ws = _resolve_workspace(workspace_id)
+    prof = get_platform_profile(platform_id)
+    facts = list_facts(workspace_id=ws.id)
+    _, ws_banned = format_fact_vault_for_prompt(facts)
+    combined_banned = list(ws_banned)
+    for phrase in extra_banned_phrases or []:
+        p = str(phrase or "").strip()
+        if p and p.lower() not in {b.lower() for b in combined_banned}:
+            combined_banned.append(p)
+
+    if prof.kind == "multi" or isinstance(content, (list, tuple)):
+        parts = (
+            [str(p) for p in content]
+            if isinstance(content, (list, tuple))
+            else [p.strip() for p in str(content).split("\n---\n") if p.strip()]
+        )
+        per_item = prof.max_chars - 7 if prof.id == "x_thread" else prof.max_chars
+        val = PostValidator.validate_multi(
+            parts,
+            platform=prof,
+            custom_max_chars=per_item,
+            banned_phrases=combined_banned,
+        )
+        joined = "\n\n".join(parts)
+    else:
+        text = str(content or "")
+        val = PostValidator.validate_single(
+            text,
+            platform=prof,
+            banned_phrases=combined_banned,
+        )
+        joined = text
+
+    return {
+        "platform_id": prof.id,
+        "workspace_id": ws.id,
+        "is_valid": val.is_valid,
+        "effective_length": val.effective_length,
+        "max_chars": val.max_chars,
+        "errors": val.errors,
+        "warnings": val.warnings,
+        "banned_phrases_found": find_banned_phrases(joined, combined_banned),
+        "ai_slop_found": detect_ai_slop(joined),
+    }
+
+
+def ingest_source_payload(
+    url: Optional[str] = None,
+    file_path: Optional[str] = None,
+    markdown_text: Optional[str] = None,
+    filename: str = "note.md",
+    save_to_vault: bool = False,
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+    enrich_with_ai: bool = False,
+    model: Optional[str] = None,
+    adapter_key: Optional[str] = None,
+    http_get: Optional[Callable[..., Any]] = None,
+    resolver: Optional[Callable[..., Any]] = None,
+    lm: Optional[dspy.LM] = None,
+) -> Dict[str, Any]:
+    """Ingest a URL, local file (.md/.txt/.pdf), or raw Obsidian/Markdown text and optionally save facts."""
+    ws = _resolve_workspace(workspace_id)
+    result: IngestResult
+
+    if url and url.strip():
+        result = ingest_url(url.strip(), http_get=http_get, resolver=resolver)
+    elif file_path and file_path.strip():
+        p = Path(file_path.strip()).expanduser()
+        if not p.is_file():
+            raise IngestError(f"File not found: {p}")
+        result = ingest_uploaded_file(p.name, p.read_bytes())
+    elif markdown_text and markdown_text.strip():
+        result = ingest_markdown_text(markdown_text, filename=filename or "note.md")
+    else:
+        raise IngestError("Provide one of: url, file_path, or markdown_text.")
+
+    if enrich_with_ai:
+        cfg = _resolve_runtime_defaults(ws, model=model, adapter_key=adapter_key)
+        active_lm = lm or create_isolated_lm(cfg["model"], use_cache=cfg["use_cache"])
+        result = enrich_ingest_with_lm(
+            result,
+            lm=active_lm,
+            adapter=get_dspy_adapter(cfg["adapter_key"]),
+        )
+
+    saved_count = 0
+    if save_to_vault and result.extracted_facts:
+        existing = {
+            (f.category, f.content.strip().lower())
+            for f in list_facts(workspace_id=ws.id)
+        }
+        for cand in result.extracted_facts:
+            key = (cand.category, cand.content.strip().lower())
+            if key not in existing:
+                upsert_fact(
+                    FactVaultEntry(
+                        workspace_id=ws.id,
+                        category=cand.category,
+                        content=cand.content.strip(),
+                        banned_phrases=[],
+                    )
+                )
+                existing.add(key)
+                saved_count += 1
+
+    payload = result.model_dump()
+    payload["workspace_id"] = ws.id
+    payload["saved_to_vault_count"] = saved_count
+    return payload
+
+
+def _prepare_style_and_voice(
+    workspace: Workspace,
+    platform_id: str,
+    query_text: str,
+    voice_strategy: str,
+    use_compiled_voice: bool,
+    extra_style_examples: Optional[Sequence[str]] = None,
+) -> Tuple[List[str], bool]:
+    style_examples = [
+        str(ex).strip() for ex in (extra_style_examples or []) if str(ex).strip()
+    ]
+    if voice_strategy in ("dynamic_few_shot", "hybrid"):
+        history = load_optimization_history(workspace_id=workspace.id)
+        dyn = retrieve_dynamic_few_shot_winners(
+            query_text=query_text,
+            history_records=history,
+            platform_id=platform_id,
+            top_k=3,
+        )
+        style_examples = dyn + style_examples
+
+    profile_info = get_profile_info(platform_id, workspace_id=workspace.id)
+    use_gepa = (
+        use_compiled_voice
+        and profile_info.exists
+        and voice_strategy in ("gepa", "hybrid")
+    )
+    return style_examples, use_gepa
+
+
+def generate_post_payload(
+    input_text: str,
+    platform_id: Optional[str] = None,
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+    persona_id: Optional[str] = None,
+    language: Optional[str] = None,
+    arabic_dialect: Optional[str] = None,
+    strategy: str = "pairwise",
+    voice_strategy: Optional[str] = None,
+    polish_draft: bool = False,
+    target_parts: int = 5,
+    iterations: int = 3,
+    patience: int = 2,
+    model: Optional[str] = None,
+    evaluator_model: Optional[str] = None,
+    adapter_key: Optional[str] = None,
+    style_examples: Optional[Sequence[str]] = None,
+    save_run: bool = True,
+    generator_lm: Optional[dspy.LM] = None,
+    evaluator_lm: Optional[dspy.LM] = None,
+    optimizer_override: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """Generate/optimize a platform-native post headlessly with Workspace Fact Vault & Voice."""
+    idea = (input_text or "").strip()
+    if not idea:
+        raise ValueError("input_text cannot be empty.")
+
+    ws = _resolve_workspace(workspace_id)
+    cfg = _resolve_runtime_defaults(
+        ws,
+        platform_id=platform_id,
+        persona_id=persona_id,
+        language=language,
+        arabic_dialect=arabic_dialect,
+        voice_strategy=voice_strategy,
+        model=model,
+        evaluator_model=evaluator_model,
+        adapter_key=adapter_key,
+    )
+    prof = cfg["platform"]
+    persona = cfg["persona"]
+    facts = list_facts(workspace_id=ws.id)
+    fact_vault_text, banned_phrases = format_fact_vault_for_prompt(facts)
+    platform_ctx = build_platform_context_note(
+        prof,
+        persona,
+        language=cfg["language"],
+        arabic_dialect=cfg["arabic_dialect"],
+        fact_vault_text=fact_vault_text,
+    )
+    rubrics = load_all_platform_categories(workspace_id=ws.id)
+    categories = rubrics.get(prof.id, prof.default_categories)
+    merged_style, use_gepa = _prepare_style_and_voice(
+        workspace=ws,
+        platform_id=prof.id,
+        query_text=idea,
+        voice_strategy=cfg["voice_strategy"],
+        use_compiled_voice=cfg["use_compiled_voice"],
+        extra_style_examples=style_examples,
+    )
+
+    adapter = get_dspy_adapter(cfg["adapter_key"])
+    gen_lm = generator_lm or create_isolated_lm(cfg["model"], use_cache=cfg["use_cache"])
+    eval_lm = evaluator_lm or create_evaluator_lm(
+        cfg["evaluator_model"], use_cache=cfg["use_cache"]
+    )
+
+    compiled_loaded = False
+    best_content: Union[str, List[str]] = ""
+    best_score = 0.0
+    iterations_run = 1
+    candidates: List[Dict[str, str]] = []
+    matchups: List[Dict[str, Any]] = []
+    usage_dict: Dict[str, Any] = {}
+    total_tokens = 0
+    cost_usd = 0.0
+
+    if optimizer_override is not None:
+        if hasattr(optimizer_override, "run"):
+            res = optimizer_override.run(idea)
+            best_content = res.best_content
+            best_score = (
+                round(res.evaluation.weighted_score(), 2) if res.evaluation else 0.0
+            )
+            candidates = list(res.candidates or [])
+            matchups = [m.model_dump() for m in (res.matchups or [])]
+            usage_dict = res.usage.model_dump()
+            total_tokens = res.usage.total_tokens
+            cost_usd = res.usage.cost_usd
+        else:
+            last_step = None
+            for step in optimizer_override.optimize(idea):
+                last_step = step
+                total_tokens += step.step_usage.total_tokens
+                cost_usd += step.step_usage.cost_usd
+            if last_step is not None:
+                best_content = last_step.best_content
+                best_score = round(last_step.evaluation.weighted_score(), 2)
+                iterations_run = last_step.iteration
+    elif prof.kind == "multi":
+        drafter = ThreadDrafterModule(platform=prof)
+        refiner = SurgicalTweetRefinerModule(platform=prof)
+        explorer = ParallelAngleExplorerModule()
+        if use_gepa:
+            d_ok = apply_compiled_profile_to_module(drafter, prof.id, workspace_id=ws.id)
+            r_ok = apply_compiled_profile_to_module(refiner, prof.id, workspace_id=ws.id)
+            e_ok = apply_compiled_profile_to_module(explorer, prof.id, workspace_id=ws.id)
+            compiled_loaded = d_ok or r_ok or e_ok
+        opt = SurgicalThreadOptimizer(
+            outliner=ThreadOutlineModule(),
+            drafter=drafter,
+            refiner=refiner,
+            evaluator=ThreadEvaluatorModule(),
+            categories=categories,
+            generator_lm=gen_lm,
+            evaluator_lm=eval_lm,
+            platform=prof,
+            platform_context=platform_ctx,
+            adapter=adapter,
+            angle_explorer=explorer,
+            target_length=target_parts,
+            max_iterations=iterations,
+            patience=patience,
+            style_examples=merged_style,
+            enable_streaming=False,
+            banned_phrases=banned_phrases,
+        )
+        last_step = None
+        for step in opt.optimize(idea):
+            last_step = step
+            total_tokens += step.step_usage.total_tokens
+            cost_usd += step.step_usage.cost_usd
+        if last_step is not None:
+            best_content = last_step.best_content
+            best_score = round(last_step.evaluation.weighted_score(), 2)
+            iterations_run = last_step.iteration
+    elif strategy == "hill_climbing":
+        gen_mod = TweetGeneratorModule(platform=prof)
+        explorer = ParallelAngleExplorerModule()
+        if use_gepa:
+            g_ok = apply_compiled_profile_to_module(gen_mod, prof.id, workspace_id=ws.id)
+            e_ok = apply_compiled_profile_to_module(explorer, prof.id, workspace_id=ws.id)
+            compiled_loaded = g_ok or e_ok
+        opt = HillClimbingOptimizer(
+            generator=gen_mod,
+            evaluator=TweetEvaluatorModule(),
+            categories=categories,
+            generator_lm=gen_lm,
+            evaluator_lm=eval_lm,
+            platform=prof,
+            platform_context=platform_ctx,
+            adapter=adapter,
+            angle_explorer=explorer,
+            max_iterations=iterations,
+            patience=patience,
+            style_examples=merged_style,
+            enable_streaming=False,
+            polish_draft=polish_draft,
+            banned_phrases=banned_phrases,
+        )
+        last_step = None
+        for step in opt.optimize(idea):
+            last_step = step
+            total_tokens += step.step_usage.total_tokens
+            cost_usd += step.step_usage.cost_usd
+        if last_step is not None:
+            best_content = last_step.best_content
+            best_score = round(last_step.evaluation.weighted_score(), 2)
+            iterations_run = last_step.iteration
+    else:
+        explorer = ParallelAngleExplorerModule()
+        if use_gepa:
+            compiled_loaded = apply_compiled_profile_to_module(
+                explorer, prof.id, workspace_id=ws.id
+            )
+        pw = PairwiseTournamentOptimizer(
+            angle_explorer=explorer,
+            pairwise_judge=PairwiseJudgeModule(),
+            evaluator=TweetEvaluatorModule(),
+            categories=categories,
+            generator_lm=gen_lm,
+            evaluator_lm=eval_lm,
+            platform=prof,
+            platform_context=platform_ctx,
+            adapter=adapter,
+            style_examples=merged_style,
+            polish_draft=polish_draft,
+            banned_phrases=banned_phrases,
+        )
+        res = pw.run(idea)
+        best_content = res.best_content
+        best_score = (
+            round(res.evaluation.weighted_score(), 2) if res.evaluation else 0.0
+        )
+        candidates = list(res.candidates or [])
+        matchups = [m.model_dump() for m in (res.matchups or [])]
+        usage_dict = res.usage.model_dump()
+        total_tokens = res.usage.total_tokens
+        cost_usd = res.usage.cost_usd
+
+    run_id: Optional[int] = None
+    if save_run and best_content:
+        rec = OptimizationRecord(
+            workspace_id=ws.id,
+            timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            mode="thread" if prof.kind == "multi" else "single",
+            platform_id=prof.id,
+            input_text=idea,
+            best_output=best_content,
+            best_score=best_score,
+            iterations_run=iterations_run,
+            generator_model=cfg["model"],
+            evaluator_model=cfg["evaluator_model"],
+            categories=[c.name for c in categories],
+            total_tokens=total_tokens,
+            cost_usd=round(cost_usd, 6),
+            adapter_used=cfg["adapter_key"],
+            used_compiled_voice=compiled_loaded,
+        )
+        existing_runs = load_optimization_history(workspace_id=ws.id)
+        persisted = save_optimization_history(
+            [rec] + existing_runs, workspace_id=ws.id
+        )
+        if persisted:
+            run_id = persisted[0].id
+
+    joined_for_slop = (
+        "\n\n".join(best_content)
+        if isinstance(best_content, list)
+        else str(best_content)
+    )
+    return {
+        "run_id": run_id,
+        "workspace_id": ws.id,
+        "platform_id": prof.id,
+        "kind": prof.kind,
+        "best_content": best_content,
+        "best_score": best_score,
+        "candidates": candidates,
+        "matchups": matchups,
+        "ai_slop_found": detect_ai_slop(joined_for_slop),
+        "used_compiled_voice": compiled_loaded,
+        "voice_strategy": cfg["voice_strategy"],
+        "total_tokens": total_tokens,
+        "cost_usd": round(cost_usd, 6),
+        "usage": usage_dict,
+    }
+
+
+def generate_campaign_payload(
+    source_brief: str,
+    platform_id: Optional[str] = None,
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+    angle_ids: Optional[Sequence[str]] = None,
+    persona_id: Optional[str] = None,
+    language: Optional[str] = None,
+    arabic_dialect: Optional[str] = None,
+    voice_strategy: Optional[str] = None,
+    target_parts: int = 5,
+    model: Optional[str] = None,
+    adapter_key: Optional[str] = None,
+    generator_lm: Optional[dspy.LM] = None,
+    campaign_module: Optional[MultiAngleCampaignGeneratorModule] = None,
+) -> Dict[str, Any]:
+    """Generate a 3–5 angle weekly campaign headlessly and return structured JSON + Markdown."""
+    brief = (source_brief or "").strip()
+    if not brief:
+        raise ValueError("source_brief cannot be empty.")
+
+    ws = _resolve_workspace(workspace_id)
+    cfg = _resolve_runtime_defaults(
+        ws,
+        platform_id=platform_id,
+        persona_id=persona_id,
+        language=language,
+        arabic_dialect=arabic_dialect,
+        voice_strategy=voice_strategy,
+        model=model,
+        adapter_key=adapter_key,
+    )
+    prof = cfg["platform"]
+    persona = cfg["persona"]
+    facts = list_facts(workspace_id=ws.id)
+    fact_vault_text, banned_phrases = format_fact_vault_for_prompt(facts)
+    merged_style, use_gepa = _prepare_style_and_voice(
+        workspace=ws,
+        platform_id=prof.id,
+        query_text=brief,
+        voice_strategy=cfg["voice_strategy"],
+        use_compiled_voice=cfg["use_compiled_voice"],
+    )
+
+    mod = campaign_module or MultiAngleCampaignGeneratorModule()
+    if use_gepa:
+        apply_compiled_profile_to_module(mod, prof.id, workspace_id=ws.id)
+
+    gen_lm = generator_lm or create_isolated_lm(cfg["model"], use_cache=cfg["use_cache"])
+    adapter = get_dspy_adapter(cfg["adapter_key"])
+
+    with dspy.context(lm=gen_lm, adapter=adapter, track_usage=True):
+        plan = mod(
+            source_brief=brief,
+            platform=prof,
+            persona=persona,
+            angle_ids=angle_ids or list(DEFAULT_CAMPAIGN_ANGLE_IDS),
+            language=cfg["language"],
+            arabic_dialect=cfg["arabic_dialect"],
+            style_examples=merged_style,
+            fact_vault_text=fact_vault_text,
+            banned_phrases=banned_phrases,
+            target_parts=target_parts,
+        )
+
+    payload = plan.model_dump()
+    payload["workspace_id"] = ws.id
+    payload["markdown"] = export_campaign_markdown(plan)
+    return payload
+
+
+def cascade_repurpose_payload(
+    anchor_content: Union[str, List[str]],
+    source_platform_id: str,
+    target_platform_ids: Sequence[str],
+    original_concept: str = "",
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+    persona_id: Optional[str] = None,
+    language: Optional[str] = None,
+    arabic_dialect: Optional[str] = None,
+    target_parts: int = 5,
+    model: Optional[str] = None,
+    adapter_key: Optional[str] = None,
+    generator_lm: Optional[dspy.LM] = None,
+    repurposer_module: Optional[CascadeRepurposerModule] = None,
+) -> Dict[str, Any]:
+    """Repurpose an Anchor post into multiple target platforms concurrently with Fact Vault gating."""
+    ws = _resolve_workspace(workspace_id)
+    cfg = _resolve_runtime_defaults(
+        ws,
+        platform_id=source_platform_id,
+        persona_id=persona_id,
+        language=language,
+        arabic_dialect=arabic_dialect,
+        model=model,
+        adapter_key=adapter_key,
+    )
+    src_prof = get_platform_profile(source_platform_id)
+    targets = [
+        pid
+        for pid in target_platform_ids
+        if pid in PLATFORM_PROFILES and pid != src_prof.id
+    ]
+    if not targets:
+        raise ValueError("Provide at least one valid target platform distinct from source_platform_id.")
+
+    facts = list_facts(workspace_id=ws.id)
+    fact_vault_text, banned_phrases = format_fact_vault_for_prompt(facts)
+    concept = (original_concept or "").strip() or (
+        "\n\n".join(anchor_content)
+        if isinstance(anchor_content, list)
+        else str(anchor_content)
+    )
+
+    gen_lm = generator_lm or create_isolated_lm(cfg["model"], use_cache=cfg["use_cache"])
+    adapter = get_dspy_adapter(cfg["adapter_key"])
+    mod = repurposer_module or CascadeRepurposerModule()
+
+    snap = snapshot_lm_history(gen_lm)
+    with dspy.context(lm=gen_lm, adapter=adapter, track_usage=True):
+        drafts = mod(
+            original_concept=concept,
+            source_platform=src_prof,
+            anchor_content=anchor_content,
+            target_platform_ids=targets,
+            persona=cfg["persona"],
+            language=cfg["language"],
+            arabic_dialect=cfg["arabic_dialect"],
+            target_parts=target_parts,
+            fact_vault_text=fact_vault_text,
+            banned_phrases=banned_phrases,
+        )
+    usage = collect_lm_history_usage(snap, gen_lm, fallback_usage=mod.last_usage)
+
+    return {
+        "workspace_id": ws.id,
+        "source_platform_id": src_prof.id,
+        "drafts": [d.model_dump() for d in drafts],
+        "usage": usage.model_dump(),
+    }
+
+
+def export_all_payload() -> str:
+    ensure_database_migrated()
+    return export_database_json()

@@ -225,7 +225,7 @@ COLOR_FAILURE = "#DC2626"
 COLOR_NEUTRAL = "var(--text-color)"
 
 # UI Configuration
-PAGE_TITLE = "Content Studio — DSPy Social Optimizer v10"
+PAGE_TITLE = "Content Studio — DSPy Social Optimizer v11"
 PAGE_LAYOUT = "wide"
 HISTORY_RECENT_INDICATOR = "🕐 "
 HISTORY_RECENT_COUNT = 3
@@ -238,6 +238,20 @@ ITERATION_SLEEP_TIME = 0.05
 CATEGORY_DISPLAY_MAX_LENGTH = 30
 CATEGORY_DISPLAY_TRUNCATION = "..."
 CATEGORY_IMPROVEMENT_MAX_LENGTH = 50
+
+# Phase 3: Ingest & Multi-Angle Weekly Campaign Defaults
+INGEST_MAX_BYTES = 5 * 1024 * 1024  # 5 MiB max download/upload size
+INGEST_TIMEOUT_SEC = 15
+INGEST_MAX_CONTENT_CHARS = 16000
+CAMPAIGN_MIN_ANGLES = 3
+CAMPAIGN_MAX_ANGLES = 5
+DEFAULT_CAMPAIGN_ANGLE_IDS: List[str] = [
+    "educational",
+    "customer_story",
+    "comparison",
+    "direct_offer",
+    "behind_the_scenes",
+]
 
 # Error Messages
 ERROR_GENERATION = "Content generation failed"

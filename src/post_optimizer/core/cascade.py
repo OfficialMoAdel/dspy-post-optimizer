@@ -184,6 +184,7 @@ class CascadeRepurposerModule(dspy.Module):
             max_errors=len(exec_pairs),
             return_failed_examples=True,
             provide_traceback=False,
+            disable_progress_bar=True,
         )
         raw_results, _failed_examples, exceptions = parallel(exec_pairs)
 

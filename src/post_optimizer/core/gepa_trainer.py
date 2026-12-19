@@ -356,6 +356,12 @@ def apply_compiled_profile_to_module(
         # 5. Surgical Post Steerer
         elif hasattr(module, "steer"):
             applied = _inject_voice_into_cot(module.steer, sanitized_voice)
+
+        # 6. Multi-Angle Weekly Campaign Generator
+        elif hasattr(module, "single_writer") and hasattr(module, "multi_writer"):
+            ok_s = _inject_voice_into_cot(module.single_writer, sanitized_voice)
+            ok_m = _inject_voice_into_cot(module.multi_writer, sanitized_voice)
+            applied = ok_s or ok_m
     except Exception:
         return False
     return applied

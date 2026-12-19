@@ -38,6 +38,7 @@ from post_optimizer.core.angles import (
     PairwiseTournamentOptimizer,
     ParallelAngleExplorerModule,
 )
+from post_optimizer.core.campaign import MultiAngleCampaignGeneratorModule
 from post_optimizer.core.cascade import CascadeRepurposerModule
 from post_optimizer.core.evaluator import ThreadEvaluatorModule, TweetEvaluatorModule
 from post_optimizer.core.gepa_trainer import (
@@ -96,12 +97,14 @@ from post_optimizer.ui.cache import (
 from post_optimizer.ui.optimization_manager import OptimizationManager
 from post_optimizer.ui.session_state_manager import SessionStateManager
 from post_optimizer.ui.ui_components import (
+    render_campaign_generator_tab,
     render_cascade_section,
     render_category_management,
     render_custom_css,
     render_diff_and_score_tab,
     render_fact_vault_tab,
     render_gepa_trainer_tab,
+    render_ingest_panel,
     render_inspector_panels,
     render_judge_critique_tab,
     render_main_header,
@@ -720,9 +723,89 @@ def main() -> None:
     st.session_state.fact_vault_entries = workspace_facts
     fact_vault_text, banned_phrases = format_fact_vault_for_prompt(workspace_facts)
 
-    tab_opt, tab_vault, tab_gepa = st.tabs(
-        ["Content Studio", "Brand & Fact Vault", "Train My Voice (GEPA)"]
+    tab_opt, tab_campaign, tab_vault, tab_gepa = st.tabs(
+        [
+            "Content Studio",
+            "Weekly Campaign",
+            "Brand & Fact Vault",
+            "Train My Voice (GEPA)",
+        ]
     )
+
+    with tab_campaign:
+        campaign_trigger, campaign_load = render_campaign_generator_tab(
+            active_platforms=active_platforms,
+            default_platform_id=active_platform.id,
+            campaign_plan=st.session_state.get("campaign_plan"),
+            banned_phrases=banned_phrases,
+        )
+        if campaign_trigger is not None:
+            brief_txt, camp_pid, chosen_angles = campaign_trigger
+            camp_prof = get_platform_profile(camp_pid)
+            with st.spinner(
+                f"Generating {len(chosen_angles)}-angle weekly campaign for {camp_prof.short_label}..."
+            ):
+                try:
+                    gen_lm = get_dspy_lm(
+                        gen_model, use_cache=st.session_state.use_cache
+                    )
+                    adapter = get_dspy_adapter(adapter_key)
+                    camp_gen = MultiAngleCampaignGeneratorModule()
+                    if active_compiled_voice and voice_strategy in ("gepa", "hybrid"):
+                        apply_compiled_profile_to_module(
+                            camp_gen,
+                            camp_prof.id,
+                            workspace_id=active_workspace.id,
+                        )
+                    camp_style_examples = parse_style_examples_text(
+                        st.session_state.style_examples_text
+                    )
+                    if voice_strategy in ("dynamic_few_shot", "hybrid"):
+                        camp_style_examples = (
+                            retrieve_dynamic_few_shot_winners(
+                                query_text=brief_txt,
+                                history_records=st.session_state.optimization_history,
+                                platform_id=camp_prof.id,
+                                top_k=3,
+                            )
+                            + camp_style_examples
+                        )
+                    with dspy.context(lm=gen_lm, adapter=adapter, track_usage=True):
+                        plan = camp_gen(
+                            source_brief=brief_txt,
+                            platform=camp_prof,
+                            persona=active_persona,
+                            angle_ids=chosen_angles,
+                            language=output_language,
+                            arabic_dialect=arabic_dialect,
+                            style_examples=camp_style_examples,
+                            fact_vault_text=fact_vault_text,
+                            banned_phrases=banned_phrases,
+                            target_parts=st.session_state.thread_length,
+                            pricing_map=pricing_map,
+                        )
+                    st.session_state.campaign_plan = plan
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Weekly campaign generation failed: {exc}")
+
+        if campaign_load is not None:
+            target_pid, drafted_content = campaign_load
+            st.session_state.platform_id = target_pid
+            _persist_current_settings(platform_id=target_pid)
+            SessionStateManager.reset_optimization_state()
+            st.session_state.best_content = drafted_content
+            st.session_state.candidate_content = drafted_content
+            st.session_state.optimizing_text = (
+                st.session_state.campaign_plan.source_brief
+                if st.session_state.get("campaign_plan")
+                else ""
+            )
+            st.session_state._pending_input = st.session_state.optimizing_text
+            st.session_state.steer_notice = (
+                "Loaded campaign angle into Content Studio Preview. You can now edit, steer, or Cascade it."
+            )
+            st.rerun()
 
     with tab_vault:
         render_fact_vault_tab(workspace=active_workspace, facts=workspace_facts)
@@ -845,10 +928,28 @@ def main() -> None:
                 )
             st.rerun()
 
-        # Apply pending input transfer (e.g. from Cascade 'Deep Optimize') BEFORE text_area renders
+        # Apply pending input transfer (e.g. from Cascade 'Deep Optimize' or Ingest) BEFORE text_area renders
         if st.session_state.get("_pending_input") is not None:
             st.session_state.main_text_input = st.session_state._pending_input
             st.session_state._pending_input = None
+
+        # Zero-Friction Content Ingest panel (URL / Obsidian .md / PDF -> Studio or Campaign or Fact Vault)
+        ingest_for_studio, ingest_for_campaign = render_ingest_panel(
+            workspace=active_workspace,
+            gen_model=gen_model,
+            adapter_key=adapter_key,
+            pricing_map=pricing_map,
+        )
+        if ingest_for_studio:
+            st.session_state._pending_input = ingest_for_studio
+            st.session_state.steer_notice = "Loaded imported brief into the Studio composer."
+            st.rerun()
+        if ingest_for_campaign:
+            st.session_state._pending_campaign_brief = ingest_for_campaign
+            st.session_state.steer_notice = (
+                "Sent imported brief to the Weekly Campaign tab."
+            )
+            st.rerun()
 
         if (
             st.session_state.get("last_error")

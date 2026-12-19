@@ -432,3 +432,63 @@ class MigrationReport(BaseModel):
     input_history_count: int = 0
     voice_profiles_count: int = 0
     warnings: List[str] = Field(default_factory=list)
+
+
+class IngestedFactCandidate(BaseModel):
+    """Automatically extracted factual item ready to inspect & save into Fact Vault."""
+
+    category: str = "Product & Features"
+    content: str
+
+
+class IngestResult(BaseModel):
+    """Normalized content and extracted facts produced by Zero-Friction Content Ingest."""
+
+    source_type: Literal["article", "github", "youtube", "markdown", "obsidian", "pdf", "text"]
+    source_ref: str
+    title: str = ""
+    raw_text: str = ""
+    summary: str = ""
+    tags: List[str] = Field(default_factory=list)
+    extracted_facts: List[IngestedFactCandidate] = Field(default_factory=list)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    warnings: List[str] = Field(default_factory=list)
+    usage: TokenUsage = Field(default_factory=TokenUsage)
+
+
+class CampaignAnglePreset(BaseModel):
+    """Definition of one strategic weekly publishing angle."""
+
+    id: str
+    label: str
+    arabic_label: str
+    day_suggestion: str
+    objective: str
+    prompt_guidance: str
+
+
+class CampaignPostItem(BaseModel):
+    """Single generated post inside a weekly Multi-Angle Campaign."""
+
+    angle_id: str
+    angle_label: str
+    day_suggestion: str = ""
+    platform_id: str
+    kind: Literal["single", "multi"] = "single"
+    content: Union[str, List[str]] = ""
+    hook_preview: str = ""
+    char_info: str = ""
+    visual_suggestion: str = ""
+    error: Optional[str] = None
+
+
+class CampaignPlan(BaseModel):
+    """Complete multi-angle weekly campaign generated from a single source brief."""
+
+    source_brief: str
+    platform_id: str
+    language: str = "auto"
+    arabic_dialect: str = "professional_modern"
+    posts: List[CampaignPostItem] = Field(default_factory=list)
+    usage: TokenUsage = Field(default_factory=TokenUsage)
+    created_at: str = ""

@@ -12,12 +12,14 @@ import pandas as pd
 import streamlit as st
 
 from post_optimizer.constants import (
+    CAMPAIGN_MIN_ANGLES,
     CATEGORY_DISPLAY_MAX_LENGTH,
     CATEGORY_IMPROVEMENT_MAX_LENGTH,
     CHART_HEIGHT,
     COLOR_FAILURE,
     COLOR_NEUTRAL,
     COLOR_SUCCESS,
+    DEFAULT_CAMPAIGN_ANGLE_IDS,
     DEFAULT_WORKSPACE_ID,
     FACT_VAULT_CATEGORIES,
     GEPA_DEFAULT_BUDGET,
@@ -29,11 +31,22 @@ from post_optimizer.constants import (
     OUTCOME_TAG_HIGH,
     OUTCOME_TAG_WEAK,
 )
+from post_optimizer.core.campaign import (
+    CAMPAIGN_ANGLE_PRESETS,
+    export_campaign_json,
+    export_campaign_markdown,
+)
 from post_optimizer.core.gepa_trainer import (
     build_gepa_dataset,
     compile_voice_with_gepa,
     delete_compiled_profile,
     is_gepa_available,
+)
+from post_optimizer.core.ingest import (
+    IngestError,
+    enrich_ingest_with_lm,
+    ingest_uploaded_file,
+    ingest_url,
 )
 from post_optimizer.core.voice_learning import is_real_world_winner
 from post_optimizer.helpers import (
@@ -49,10 +62,13 @@ from post_optimizer.helpers import (
 )
 from post_optimizer.lm_factory import get_dspy_adapter
 from post_optimizer.models import (
+    CampaignPlan,
     CascadeDraft,
     CategoryConfig,
     EvaluationResult,
     FactVaultEntry,
+    IngestResult,
+    ModelPricing,
     OptimizationRecord,
     PairwiseMatchup,
     PersonaPreset,
@@ -1665,3 +1681,316 @@ def render_gepa_trainer_tab(
                 f"No compiled profile yet (`{profile_name}`). "
                 "Add 2+ examples on the left and click Compile & save."
             )
+
+
+def render_ingest_panel(
+    workspace: Workspace,
+    gen_model: str,
+    adapter_key: str,
+    pricing_map: Optional[Dict[str, ModelPricing]] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Zero-Friction Content Ingest panel (URL / Markdown / Obsidian / PDF).
+    Returns (text_for_studio_composer, text_for_weekly_campaign) when user clicks a transfer button.
+    """
+    studio_payload: Optional[str] = None
+    campaign_payload: Optional[str] = None
+
+    with st.expander(
+        "Import from link or file (Article / GitHub / YouTube / Obsidian .md / PDF)",
+        expanded=bool(st.session_state.get("last_ingest_result")),
+    ):
+        col_url, col_file = st.columns([1.3, 1.2])
+        with col_url:
+            url_val = st.text_input(
+                "Paste public URL",
+                placeholder="https://github.com/owner/repo or article / YouTube URL...",
+                key="ingest_url_input",
+            )
+        with col_file:
+            uploaded = st.file_uploader(
+                "Or upload Markdown / Obsidian / PDF",
+                type=["md", "markdown", "txt", "pdf"],
+                key="ingest_file_uploader",
+            )
+
+        c_ai, c_go, c_clr = st.columns([2.0, 1.3, 0.9])
+        with c_ai:
+            use_llm_facts = st.checkbox(
+                "Refine facts with AI (uses 1 fast LM call)",
+                value=False,
+                key="ingest_use_llm_checkbox",
+            )
+        with c_go:
+            import_clicked = st.button(
+                "Import & extract facts",
+                type="primary",
+                key="run_ingest_btn",
+                width="stretch",
+                disabled=not (bool(url_val.strip()) or uploaded is not None),
+            )
+        with c_clr:
+            if st.session_state.get("last_ingest_result") is not None:
+                if st.button("Clear", key="clear_ingest_btn", width="stretch"):
+                    st.session_state.last_ingest_result = None
+                    st.rerun()
+
+        if import_clicked:
+            with st.spinner("Importing source and extracting verified facts..."):
+                try:
+                    if uploaded is not None:
+                        res = ingest_uploaded_file(
+                            filename=uploaded.name,
+                            raw_bytes=uploaded.getvalue(),
+                        )
+                    else:
+                        res = ingest_url(url_val.strip())
+
+                    if use_llm_facts:
+                        lm = get_cached_dspy_lm(
+                            gen_model, use_cache=st.session_state.use_cache
+                        )
+                        res = enrich_ingest_with_lm(
+                            res,
+                            lm=lm,
+                            adapter=get_dspy_adapter(adapter_key),
+                            pricing_map=pricing_map,
+                        )
+
+                    st.session_state.last_ingest_result = res
+                    st.rerun()
+                except (IngestError, Exception) as exc:
+                    st.error(f"Import failed: {exc}")
+
+        current_res: Optional[IngestResult] = st.session_state.get("last_ingest_result")
+        if current_res is not None:
+            st.markdown(
+                f"**Imported ({current_res.source_type}):** {html.escape(current_res.title or current_res.source_ref)}"
+            )
+            if current_res.tags:
+                st.caption("Tags: " + ", ".join(f"#{t}" for t in current_res.tags))
+            for warn in current_res.warnings:
+                st.warning(warn)
+
+            if current_res.extracted_facts:
+                st.caption(
+                    f"Extracted **{len(current_res.extracted_facts)}** grounded fact candidate(s):"
+                )
+                for fact in current_res.extracted_facts[:8]:
+                    st.markdown(f"- **{fact.category}:** {html.escape(fact.content)}")
+
+            a1, a2, a3 = st.columns([1.2, 1.3, 1.3])
+            with a1:
+                if st.button(
+                    "Use in Studio",
+                    key="ingest_send_studio_btn",
+                    width="stretch",
+                ):
+                    studio_payload = current_res.summary or current_res.raw_text[:1200]
+            with a2:
+                if st.button(
+                    "Send to Campaign",
+                    key="ingest_send_campaign_btn",
+                    width="stretch",
+                ):
+                    campaign_payload = current_res.summary or current_res.raw_text[:2000]
+            with a3:
+                if st.button(
+                    f"Save {len(current_res.extracted_facts)} fact(s) to Vault",
+                    key="ingest_save_facts_btn",
+                    width="stretch",
+                    disabled=len(current_res.extracted_facts) == 0,
+                ):
+                    existing = {
+                        (f.category, f.content.strip().lower())
+                        for f in list_facts(workspace.id)
+                    }
+                    saved_n = 0
+                    for cand in current_res.extracted_facts:
+                        key = (cand.category, cand.content.strip().lower())
+                        if key not in existing:
+                            upsert_fact(
+                                FactVaultEntry(
+                                    workspace_id=workspace.id,
+                                    category=cand.category,
+                                    content=cand.content.strip(),
+                                    banned_phrases=[],
+                                )
+                            )
+                            existing.add(key)
+                            saved_n += 1
+                    st.session_state.fact_vault_entries = list_facts(workspace.id)
+                    st.session_state.steer_notice = (
+                        f"Saved {saved_n} new fact(s) to '{workspace.name}' Fact Vault."
+                    )
+                    st.rerun()
+
+    return studio_payload, campaign_payload
+
+
+def render_campaign_generator_tab(
+    active_platforms: List[str],
+    default_platform_id: str,
+    campaign_plan: Optional[CampaignPlan],
+    banned_phrases: Optional[List[str]] = None,
+) -> Tuple[Optional[Tuple[str, str, List[str]]], Optional[Tuple[str, Union[str, List[str]]]]]:
+    """
+    Weekly Multi-Angle Campaign tab: turn one product sheet/note into 3–5 distinct posts.
+    Returns:
+      (generate_trigger=(brief, platform_id, angle_ids), load_into_studio=(platform_id, content))
+    """
+    st.subheader("Weekly Multi-Angle Campaign")
+    st.markdown(
+        "Turn a single product sheet, technical note, or imported source into **3–5 distinct weekly posts** "
+        "(Educational, Customer Story, Comparison, Direct Offer, Behind the Scenes) grounded in your Fact Vault."
+    )
+
+    if st.session_state.get("_pending_campaign_brief") is not None:
+        st.session_state.campaign_brief_input = st.session_state._pending_campaign_brief
+        st.session_state._pending_campaign_brief = None
+
+    brief = st.text_area(
+        "Product sheet, technical note, or imported brief",
+        placeholder="Paste your product launch sheet, release notes, or click 'Send to Campaign' from Import...",
+        height=140,
+        key="campaign_brief_input",
+    )
+
+    c_plat, c_angles = st.columns([1.2, 2.3])
+    with c_plat:
+        plat_idx = (
+            active_platforms.index(default_platform_id)
+            if default_platform_id in active_platforms
+            else 0
+        )
+        selected_pid = st.selectbox(
+            "Target platform",
+            options=active_platforms,
+            index=plat_idx,
+            format_func=lambda pid: get_platform_profile(pid).name,
+            key="campaign_platform_select",
+        )
+    with c_angles:
+        all_angle_ids = list(CAMPAIGN_ANGLE_PRESETS.keys())
+        selected_angles = st.multiselect(
+            f"Weekly angles (pick {CAMPAIGN_MIN_ANGLES}–5)",
+            options=all_angle_ids,
+            default=list(DEFAULT_CAMPAIGN_ANGLE_IDS),
+            format_func=lambda aid: (
+                f"{CAMPAIGN_ANGLE_PRESETS[aid].label} ({CAMPAIGN_ANGLE_PRESETS[aid].arabic_label})"
+            ),
+            key="campaign_angles_multiselect",
+        )
+
+    can_gen = bool(brief.strip()) and len(selected_angles) >= CAMPAIGN_MIN_ANGLES
+    if len(selected_angles) < CAMPAIGN_MIN_ANGLES:
+        st.caption(f"Select at least {CAMPAIGN_MIN_ANGLES} angles to generate a weekly campaign.")
+
+    gen_clicked = st.button(
+        f"Generate {len(selected_angles)}-angle weekly campaign",
+        type="primary",
+        key="run_campaign_gen_btn",
+        disabled=not can_gen,
+        width="stretch",
+    )
+
+    generate_trigger = (
+        (brief.strip(), selected_pid, list(selected_angles)) if gen_clicked else None
+    )
+    load_into_studio: Optional[Tuple[str, Union[str, List[str]]]] = None
+
+    if campaign_plan is not None and campaign_plan.posts:
+        prof = get_platform_profile(campaign_plan.platform_id)
+        st.divider()
+        m_left, m_md, m_json = st.columns([2.6, 1.1, 1.1])
+        with m_left:
+            usage_str = (
+                f" · Usage: {campaign_plan.usage.formatted_summary()}"
+                if campaign_plan.usage and campaign_plan.usage.total_tokens > 0
+                else ""
+            )
+            st.markdown(
+                f"### {prof.short_label} weekly plan ({len(campaign_plan.posts)} angles){usage_str}"
+            )
+        with m_md:
+            st.download_button(
+                "Export Markdown",
+                data=export_campaign_markdown(campaign_plan),
+                file_name=f"weekly_campaign_{campaign_plan.platform_id}.md",
+                mime="text/markdown",
+                key="campaign_export_md_btn",
+                width="stretch",
+            )
+        with m_json:
+            st.download_button(
+                "Export JSON",
+                data=export_campaign_json(campaign_plan),
+                file_name=f"weekly_campaign_{campaign_plan.platform_id}.json",
+                mime="application/json",
+                key="campaign_export_json_btn",
+                width="stretch",
+            )
+
+        for idx, item in enumerate(campaign_plan.posts):
+            with st.container(border=True):
+                h1, h2 = st.columns([3.2, 1.2])
+                with h1:
+                    meta_tail = f" · `{item.char_info}`" if item.char_info else ""
+                    st.markdown(
+                        f"**{item.day_suggestion} — {item.angle_label}**{meta_tail}"
+                    )
+                with h2:
+                    if not item.error and item.content:
+                        if st.button(
+                            "Open in Studio",
+                            key=f"campaign_load_studio_{item.angle_id}_{idx}",
+                            width="stretch",
+                        ):
+                            load_into_studio = (campaign_plan.platform_id, item.content)
+
+                if item.error:
+                    st.error(item.error)
+                    continue
+
+                if item.kind == "multi" and isinstance(item.content, list):
+                    for p_idx, part in enumerate(item.content):
+                        rtl_cls = " rtl-box" if is_rtl_text(part) else ""
+                        part_html, _ = render_ai_slop_highlighted_html(
+                            part, extra_phrases=banned_phrases
+                        )
+                        st.markdown(
+                            f'<div class="cascade-card{rtl_cls}">'
+                            f"<strong>{html.escape(prof.item_label)} {p_idx + 1}/{len(item.content)}:</strong><br>"
+                            f"{part_html}</div>",
+                            unsafe_allow_html=True,
+                        )
+                    export_txt = format_thread_for_export(
+                        item.content,
+                        add_numbering=True,
+                        item_label="Slide" if prof.id == "instagram_carousel" else "",
+                    )
+                else:
+                    txt = str(item.content)
+                    rtl_cls = " rtl-box" if is_rtl_text(txt) else ""
+                    body_html, slop_found = render_ai_slop_highlighted_html(
+                        txt, extra_phrases=banned_phrases
+                    )
+                    st.markdown(
+                        f'<div class="cascade-card{rtl_cls}">{body_html}</div>',
+                        unsafe_allow_html=True,
+                    )
+                    if slop_found:
+                        st.markdown(
+                            f'<div class="slop-note">AI-slop / cliché phrases highlighted: '
+                            f"{html.escape(', '.join(slop_found))}</div>",
+                            unsafe_allow_html=True,
+                        )
+                    export_txt = txt
+
+                if item.visual_suggestion:
+                    st.caption(f"Visual direction: {item.visual_suggestion}")
+
+                with st.expander(f"Copy {item.angle_label}", expanded=False):
+                    st.code(export_txt, language=None, wrap_lines=True)
+
+    return generate_trigger, load_into_studio
