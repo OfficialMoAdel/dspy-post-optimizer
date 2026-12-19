@@ -17,7 +17,11 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from post_optimizer.constants import (
+    DEFAULT_ACTIVE_PLATFORMS,
+    DEFAULT_VOICE_STRATEGY,
+    DEFAULT_WORKSPACE_ID,
     ENV_FILE,
+    GEPA_DEFAULT_BUDGET,
     HISTORY_RECENT_COUNT,
     HISTORY_RECENT_INDICATOR,
     HISTORY_TRUNCATE_LENGTH,
@@ -27,6 +31,7 @@ from post_optimizer.constants import (
     MIN_THREAD_LENGTH,
     PAGE_LAYOUT,
     PAGE_TITLE,
+    VOICE_STRATEGIES,
 )
 from post_optimizer.core.angles import (
     PairwiseJudgeModule,
@@ -37,6 +42,9 @@ from post_optimizer.core.cascade import CascadeRepurposerModule
 from post_optimizer.core.evaluator import ThreadEvaluatorModule, TweetEvaluatorModule
 from post_optimizer.core.gepa_trainer import (
     apply_compiled_profile_to_module,
+    build_gepa_dataset,
+    compile_voice_with_gepa,
+    is_gepa_available,
 )
 from post_optimizer.core.hill_climbing import (
     HillClimbingOptimizer,
@@ -53,17 +61,23 @@ from post_optimizer.core.thread_engine import (
     ThreadDrafterModule,
     ThreadOutlineModule,
 )
+from post_optimizer.core.voice_learning import (
+    compute_voice_nudge_status,
+    retrieve_dynamic_few_shot_winners,
+)
 from post_optimizer.helpers import (
     build_settings_dict,
     collect_lm_history_usage,
+    format_fact_vault_for_prompt,
     parse_style_examples_text,
+    slugify_workspace_id,
     snapshot_lm_history,
 )
 from post_optimizer.lm_factory import (
     get_available_adapters,
     get_dspy_adapter,
 )
-from post_optimizer.models import ModelPricing
+from post_optimizer.models import ModelPricing, VoiceProfileRecord, Workspace
 from post_optimizer.platforms import (
     ARABIC_DIALECT_PRESETS,
     PERSONA_PRESETS,
@@ -86,24 +100,39 @@ from post_optimizer.ui.ui_components import (
     render_category_management,
     render_custom_css,
     render_diff_and_score_tab,
+    render_fact_vault_tab,
     render_gepa_trainer_tab,
     render_inspector_panels,
     render_judge_critique_tab,
     render_main_header,
     render_preview_workspace,
     render_route_recommendation,
+    render_run_outcome_bar,
     render_saved_results_history,
     render_telemetry_strip,
+    render_voice_nudge_banner,
 )
 from post_optimizer.utils import (
     add_to_input_history,
+    delete_workspace,
+    ensure_database_migrated,
+    export_database_json,
+    get_database,
+    get_workspace,
     initialize_dspy,
+    list_facts,
+    list_voice_profile_records,
+    list_workspaces,
     load_all_platform_categories,
     load_input_history,
     load_optimization_history,
     load_settings,
+    save_cascade_outputs_for_run,
     save_input_history,
     save_settings,
+    update_run_feedback,
+    upsert_voice_profile_record,
+    upsert_workspace,
 )
 
 load_dotenv(ENV_FILE)
@@ -134,15 +163,32 @@ render_custom_css()
 
 
 def initialize_session_state() -> None:
+    ensure_database_migrated()
     settings = load_settings()
-    platform_categories = load_all_platform_categories()
-    input_history = load_input_history()
-    opt_history = load_optimization_history()
+    ws_id = str(settings.get("active_workspace_id") or DEFAULT_WORKSPACE_ID)
+    ws = get_workspace(ws_id) or get_workspace(DEFAULT_WORKSPACE_ID)
+    if ws is not None:
+        ws_id = ws.id
+        settings["active_workspace_id"] = ws_id
+        if ws_id != DEFAULT_WORKSPACE_ID:
+            settings["active_platforms"] = list(
+                ws.active_platforms or DEFAULT_ACTIVE_PLATFORMS
+            )
+            settings["persona_id"] = ws.default_persona
+            settings["arabic_dialect"] = ws.default_dialect
+            if settings.get("platform_id") not in settings["active_platforms"]:
+                settings["platform_id"] = settings["active_platforms"][0]
+
+    platform_categories = load_all_platform_categories(workspace_id=ws_id)
+    input_history = load_input_history(workspace_id=ws_id)
+    opt_history = load_optimization_history(workspace_id=ws_id)
+    facts = list_facts(workspace_id=ws_id)
     SessionStateManager.initialize(
         platform_categories=platform_categories,
         input_history=input_history,
         optimization_history=opt_history,
         settings=settings,
+        fact_vault_entries=facts,
     )
 
 
@@ -186,14 +232,112 @@ def _persist_current_settings(**overrides) -> None:
         optimization_strategy=overrides.get(
             "optimization_strategy", st.session_state.optimization_strategy
         ),
+        active_workspace_id=overrides.get(
+            "active_workspace_id",
+            st.session_state.get("active_workspace_id", DEFAULT_WORKSPACE_ID),
+        ),
+        voice_strategy=overrides.get(
+            "voice_strategy",
+            st.session_state.get("voice_strategy", DEFAULT_VOICE_STRATEGY),
+        ),
     )
     save_settings(payload)
+
+
+def _switch_active_workspace(target_ws: Workspace) -> None:
+    """Switch session state and persisted active workspace cleanly in one action."""
+    rubrics = load_all_platform_categories(workspace_id=target_ws.id)
+    inputs = load_input_history(workspace_id=target_ws.id)
+    runs = load_optimization_history(workspace_id=target_ws.id)
+    facts = list_facts(workspace_id=target_ws.id)
+    SessionStateManager.apply_workspace_switch(
+        workspace=target_ws,
+        platform_categories=rubrics,
+        input_history=inputs,
+        optimization_history=runs,
+        fact_vault_entries=facts,
+    )
+    _persist_current_settings(
+        active_workspace_id=target_ws.id,
+        active_platforms=st.session_state.active_platforms,
+        platform_id=st.session_state.platform_id,
+        persona_id=st.session_state.persona_id,
+        arabic_dialect=st.session_state.arabic_dialect,
+    )
 
 
 def render_sidebar_configuration() -> tuple:
     with st.sidebar:
         is_lab = st.session_state.studio_mode == "lab"
         st.header("Studio setup" if not is_lab else "DSPy Lab setup")
+
+        # Workspace Switcher (multi-brand / client isolation)
+        workspaces = list_workspaces()
+        ws_by_id = {w.id: w for w in workspaces}
+        current_ws_id = st.session_state.get(
+            "active_workspace_id", DEFAULT_WORKSPACE_ID
+        )
+        if current_ws_id not in ws_by_id:
+            current_ws_id = workspaces[0].id
+            st.session_state.active_workspace_id = current_ws_id
+
+        ws_ids = list(ws_by_id.keys())
+        selected_ws_id = st.selectbox(
+            "Workspace",
+            options=ws_ids,
+            index=ws_ids.index(current_ws_id),
+            format_func=lambda wid: ws_by_id[wid].name,
+            key="workspace_switcher_select",
+        )
+        if selected_ws_id != current_ws_id:
+            _switch_active_workspace(ws_by_id[selected_ws_id])
+            st.rerun()
+
+        active_workspace = ws_by_id[selected_ws_id]
+
+        with st.expander("Manage workspaces", expanded=False):
+            new_ws_name = st.text_input(
+                "New workspace name",
+                placeholder="e.g., Roast Lab Cairo",
+                key="new_workspace_name_input",
+            )
+            if st.button(
+                "Create workspace",
+                key="create_workspace_btn",
+                width="stretch",
+            ):
+                clean_name = new_ws_name.strip()
+                if clean_name:
+                    new_id = slugify_workspace_id(clean_name)
+                    suffix = 2
+                    base_id = new_id
+                    while new_id in ws_by_id:
+                        new_id = f"{base_id}_{suffix}"
+                        suffix += 1
+                    created = upsert_workspace(
+                        Workspace(
+                            id=new_id,
+                            name=clean_name,
+                            active_platforms=list(st.session_state.active_platforms),
+                            default_persona=st.session_state.persona_id,
+                            default_dialect=st.session_state.arabic_dialect,
+                        )
+                    )
+                    _switch_active_workspace(created)
+                    st.rerun()
+                else:
+                    st.warning("Enter a workspace name first.")
+
+            if active_workspace.id != DEFAULT_WORKSPACE_ID:
+                if st.button(
+                    f"Delete '{active_workspace.name}'",
+                    key="delete_active_workspace_btn",
+                    width="stretch",
+                ):
+                    delete_workspace(active_workspace.id)
+                    fallback_ws = get_workspace(DEFAULT_WORKSPACE_ID) or list_workspaces()[0]
+                    _switch_active_workspace(fallback_ws)
+                    st.rerun()
 
         all_pids = list(PLATFORM_PROFILES.keys())
         new_active = list(st.session_state.active_platforms)
@@ -279,6 +423,9 @@ def render_sidebar_configuration() -> tuple:
         new_eval_model = st.session_state.evaluator_model
         new_adapter = st.session_state.adapter
         new_strategy = st.session_state.optimization_strategy
+        new_voice_strategy = st.session_state.get(
+            "voice_strategy", DEFAULT_VOICE_STRATEGY
+        )
         use_parallel = bool(st.session_state.use_parallel_angles)
         enable_streaming = bool(st.session_state.enable_streaming)
         use_compiled_voice = bool(st.session_state.use_compiled_voice)
@@ -286,7 +433,9 @@ def render_sidebar_configuration() -> tuple:
         iterations = int(st.session_state.iterations)
         patience = int(st.session_state.patience)
 
-        profile_info = cached_get_profile_info(active_platform.id)
+        profile_info = cached_get_profile_info(
+            active_platform.id, workspace_id=active_workspace.id
+        )
 
         available_models: Dict[str, str] = {}
         pricing_map: Dict[str, ModelPricing] = {}
@@ -306,6 +455,15 @@ def render_sidebar_configuration() -> tuple:
                 index=_safe_index(st.session_state.optimization_strategy, strategy_options),
             )
             new_strategy = strategy_options[strategy_choice]
+
+            voice_labels = list(VOICE_STRATEGIES.keys())
+            voice_choice = st.selectbox(
+                "Voice learning strategy",
+                options=voice_labels,
+                index=_safe_index(new_voice_strategy, VOICE_STRATEGIES),
+                help="Dynamic Few-Shot retrieves top human-edited winners at $0 compile cost (default).",
+            )
+            new_voice_strategy = VOICE_STRATEGIES[voice_choice]
 
             filter_col, refresh_col = st.columns([3, 1])
             with filter_col:
@@ -400,7 +558,25 @@ def render_sidebar_configuration() -> tuple:
                 )
 
             st.divider()
-            render_category_management(active_platform)
+            render_category_management(
+                active_platform, workspace_id=active_workspace.id
+            )
+
+            st.divider()
+            with st.expander("Storage & JSON export", expanded=False):
+                db_instance = get_database()
+                st.caption(
+                    f"SQLite `{Path(db_instance.db_path).name}` "
+                    f"(journal: `{db_instance.get_journal_mode()}`)"
+                )
+                st.download_button(
+                    "Export all data (JSON)",
+                    data=export_database_json(),
+                    file_name="post_optimizer_backup.json",
+                    mime="application/json",
+                    key="export_db_json_sidebar_btn",
+                    width="stretch",
+                )
         else:
             # Creator Mode: still pull cached pricing map silently without rendering model controls
             available_models, pricing_map = _fetch_catalog_and_pricing(
@@ -424,6 +600,8 @@ def render_sidebar_configuration() -> tuple:
             or free_only != st.session_state.free_models_only
             or new_adapter != st.session_state.adapter
             or new_strategy != st.session_state.optimization_strategy
+            or new_voice_strategy
+            != st.session_state.get("voice_strategy", DEFAULT_VOICE_STRATEGY)
             or use_parallel != st.session_state.use_parallel_angles
             or enable_streaming != st.session_state.enable_streaming
             or use_compiled_voice != st.session_state.use_compiled_voice
@@ -444,6 +622,7 @@ def render_sidebar_configuration() -> tuple:
                 free_models_only=free_only,
                 adapter=new_adapter,
                 optimization_strategy=new_strategy,
+                voice_strategy=new_voice_strategy,
                 use_parallel_angles=use_parallel,
                 enable_streaming=enable_streaming,
                 use_compiled_voice=use_compiled_voice,
@@ -458,10 +637,25 @@ def render_sidebar_configuration() -> tuple:
                 studio_mode=new_studio_mode,
             )
             _persist_current_settings()
+            if (
+                new_active != active_workspace.active_platforms
+                or new_persona_id != active_workspace.default_persona
+                or new_dialect != active_workspace.default_dialect
+            ):
+                active_workspace = upsert_workspace(
+                    active_workspace.model_copy(
+                        update={
+                            "active_platforms": list(new_active),
+                            "default_persona": new_persona_id,
+                            "default_dialect": new_dialect,
+                        }
+                    )
+                )
             if new_studio_mode != ("lab" if is_lab else "creator"):
                 st.rerun()
 
     return (
+        active_workspace,
         available_models,
         pricing_map,
         active_platform,
@@ -471,6 +665,7 @@ def render_sidebar_configuration() -> tuple:
         new_dialect,
         new_studio_mode,
         new_strategy,
+        new_voice_strategy,
         new_gen_model,
         new_eval_model,
         new_adapter,
@@ -486,6 +681,7 @@ def main() -> None:
     initialize_session_state()
 
     (
+        active_workspace,
         available_models,
         pricing_map,
         active_platform,
@@ -495,6 +691,7 @@ def main() -> None:
         arabic_dialect,
         studio_mode,
         optimization_strategy,
+        voice_strategy,
         gen_model,
         eval_model,
         adapter_key,
@@ -506,7 +703,12 @@ def main() -> None:
     ) = render_sidebar_configuration()
 
     is_lab = studio_mode == "lab"
-    render_main_header(studio_mode=studio_mode)
+    ws_label = (
+        active_workspace.name
+        if active_workspace.id != DEFAULT_WORKSPACE_ID
+        else ""
+    )
+    render_main_header(studio_mode=studio_mode, workspace_name=ws_label)
 
     try:
         initialize_dspy(gen_model, st.session_state.use_cache, adapter_key=adapter_key)
@@ -514,7 +716,16 @@ def main() -> None:
         st.error(f"Failed to initialize DSPy: {str(e)}")
         return
 
-    tab_opt, tab_gepa = st.tabs(["Content Studio", "Train My Voice (GEPA)"])
+    workspace_facts = list_facts(workspace_id=active_workspace.id)
+    st.session_state.fact_vault_entries = workspace_facts
+    fact_vault_text, banned_phrases = format_fact_vault_for_prompt(workspace_facts)
+
+    tab_opt, tab_vault, tab_gepa = st.tabs(
+        ["Content Studio", "Brand & Fact Vault", "Train My Voice (GEPA)"]
+    )
+
+    with tab_vault:
+        render_fact_vault_tab(workspace=active_workspace, facts=workspace_facts)
 
     with tab_gepa:
         render_gepa_trainer_tab(
@@ -526,12 +737,113 @@ def main() -> None:
             persona=active_persona,
             language=output_language,
             arabic_dialect=arabic_dialect,
+            workspace_id=active_workspace.id,
+            fact_vault_text=fact_vault_text,
+            banned_phrases=banned_phrases,
         )
 
     with tab_opt:
         active_categories = st.session_state.platform_categories.get(
             active_platform.id, active_platform.default_categories
         )
+
+        # Auto-Voice Nudge: quiet refresh prompt when 5+ new real winners accumulate
+        ws_voice_profiles = list_voice_profile_records(
+            workspace_id=active_workspace.id,
+            platform_id=active_platform.id,
+        )
+        voice_nudge = compute_voice_nudge_status(
+            workspace_id=active_workspace.id,
+            platform_id=active_platform.id,
+            history_records=st.session_state.optimization_history,
+            voice_profiles=ws_voice_profiles,
+        )
+        nudge_action = render_voice_nudge_banner(voice_nudge, active_platform)
+        if nudge_action == "dismiss":
+            st.rerun()
+        elif nudge_action == "refresh":
+            gepa_ok, _ = is_gepa_available()
+            if voice_strategy in ("gepa", "hybrid") and gepa_ok:
+                with st.spinner(
+                    f"Refreshing GEPA voice profile for {active_platform.short_label}..."
+                ):
+                    try:
+                        ds = build_gepa_dataset(
+                            platform_id=active_platform.id,
+                            history_records=st.session_state.optimization_history,
+                            custom_examples_text="",
+                            categories=active_categories,
+                            persona=active_persona,
+                            language=output_language,
+                            arabic_dialect=arabic_dialect,
+                            fact_vault_text=fact_vault_text,
+                        )
+                        if len(ds) >= 2:
+                            g_lm = get_dspy_lm(
+                                gen_model, use_cache=st.session_state.use_cache
+                            )
+                            e_lm = get_evaluator_lm(
+                                eval_model, use_cache=st.session_state.use_cache
+                            )
+                            r_lm = get_dspy_lm(
+                                gen_model, temperature=0.8, use_cache=False
+                            )
+                            p_info, _ = compile_voice_with_gepa(
+                                platform_id=active_platform.id,
+                                trainset=ds,
+                                categories=active_categories,
+                                generator_lm=g_lm,
+                                evaluator_lm=e_lm,
+                                reflection_lm=r_lm,
+                                adapter=get_dspy_adapter(adapter_key),
+                                max_metric_calls=GEPA_DEFAULT_BUDGET,
+                                workspace_id=active_workspace.id,
+                                banned_phrases=banned_phrases,
+                            )
+                            upsert_voice_profile_record(
+                                VoiceProfileRecord(
+                                    workspace_id=active_workspace.id,
+                                    platform_id=active_platform.id,
+                                    dialect=arabic_dialect,
+                                    strategy="gepa",
+                                    artifact_path=p_info.path,
+                                    val_metrics={
+                                        "baseline_val_score": p_info.baseline_val_score,
+                                        "best_val_score": p_info.best_val_score,
+                                        "eval_split_label": p_info.eval_split_label,
+                                    },
+                                    trained_on_count=voice_nudge.total_winners,
+                                    updated_at=p_info.saved_at,
+                                )
+                            )
+                            st.session_state.steer_notice = (
+                                f"Refreshed GEPA voice profile from {voice_nudge.total_winners} winners."
+                            )
+                        else:
+                            st.session_state.last_error = (
+                                "Need at least 2 examples to compile a GEPA profile."
+                            )
+                    except Exception as e:
+                        st.session_state.last_error = (
+                            f"Auto-voice refresh failed: {str(e)}"
+                        )
+            else:
+                upsert_voice_profile_record(
+                    VoiceProfileRecord(
+                        workspace_id=active_workspace.id,
+                        platform_id=active_platform.id,
+                        dialect=arabic_dialect,
+                        strategy="dynamic_few_shot",
+                        artifact_path="sqlite://dynamic_few_shot",
+                        val_metrics={"source_winners": voice_nudge.total_winners},
+                        trained_on_count=voice_nudge.total_winners,
+                    )
+                )
+                st.session_state.steer_notice = (
+                    f"Voice snapshot refreshed with {voice_nudge.total_winners} real winners "
+                    "(Dynamic Few-Shot active)."
+                )
+            st.rerun()
 
         # Apply pending input transfer (e.g. from Cascade 'Deep Optimize') BEFORE text_area renders
         if st.session_state.get("_pending_input") is not None:
@@ -726,17 +1038,34 @@ def main() -> None:
                             parallel_candidates=st.session_state.parallel_candidates,
                             selected_angle_index=st.session_state.selected_angle_index,
                             steer_disabled=st.session_state.optimization_running,
+                            banned_phrases=banned_phrases,
                         )
                     )
 
-                    # Apply inline manual edit immediately -> live source of truth for Cascade & Diff
+                    # Apply inline manual edit immediately -> live source of truth for Cascade, Diff & SQLite
                     if edited_content is not None:
                         st.session_state.best_content = edited_content
                         st.session_state.editing_anchor = False
+                        if st.session_state.get("current_run_id"):
+                            update_run_feedback(
+                                run_id=int(st.session_state.current_run_id),
+                                human_final_output=edited_content,
+                            )
+                            st.session_state.optimization_history = (
+                                load_optimization_history(
+                                    workspace_id=active_workspace.id
+                                )
+                            )
                         st.session_state.steer_notice = (
-                            "Saved manual edits. Cascade and Diff now use your edited version."
+                            "Saved manual edits to SQLite. Cascade, Diff, and Voice Learning now use your edited version."
                         )
                         st.rerun()
+
+                    render_run_outcome_bar(
+                        run_id=st.session_state.get("current_run_id"),
+                        records=st.session_state.optimization_history,
+                        workspace_id=active_workspace.id,
+                    )
 
                     # Switch active angle in 1 click without calling any LLM
                     if switched_angle_idx is not None:
@@ -774,6 +1103,7 @@ def main() -> None:
                                     active_persona,
                                     language=steer_lang,
                                     arabic_dialect=steer_dialect,
+                                    fact_vault_text=fact_vault_text,
                                 )
                                 locked_prefix = (
                                     extract_first_line_hook(
@@ -785,9 +1115,27 @@ def main() -> None:
                                 steerer = SurgicalPostSteererModule(
                                     platform=active_platform
                                 )
+                                if active_compiled_voice and voice_strategy in (
+                                    "gepa",
+                                    "hybrid",
+                                ):
+                                    apply_compiled_profile_to_module(
+                                        steerer,
+                                        active_platform.id,
+                                        workspace_id=active_workspace.id,
+                                    )
                                 style_examples = parse_style_examples_text(
                                     st.session_state.style_examples_text
                                 )
+                                if voice_strategy in ("dynamic_few_shot", "hybrid"):
+                                    dyn_winners = retrieve_dynamic_few_shot_winners(
+                                        query_text=st.session_state.optimizing_text
+                                        or input_text.strip(),
+                                        history_records=st.session_state.optimization_history,
+                                        platform_id=active_platform.id,
+                                        top_k=3,
+                                    )
+                                    style_examples = dyn_winners + style_examples
                                 snap = snapshot_lm_history(steer_lm)
                                 with dspy.context(
                                     lm=steer_lm, adapter=adapter, track_usage=True
@@ -800,6 +1148,7 @@ def main() -> None:
                                         platform_context=steer_ctx,
                                         style_examples=style_examples,
                                         locked_prefix=locked_prefix,
+                                        banned_phrases=banned_phrases,
                                     )
                                 steer_usage = collect_lm_history_usage(
                                     snap,
@@ -894,6 +1243,8 @@ def main() -> None:
                                         arabic_dialect=arabic_dialect,
                                         style_examples=style_examples,
                                         target_parts=st.session_state.thread_length,
+                                        fact_vault_text=fact_vault_text,
+                                        banned_phrases=banned_phrases,
                                     )
                                 usage = collect_lm_history_usage(
                                     snap,
@@ -903,6 +1254,10 @@ def main() -> None:
                                 )
                                 st.session_state.cascade_drafts = drafts
                                 st.session_state.cascade_usage = usage
+                                if st.session_state.get("current_run_id"):
+                                    save_cascade_outputs_for_run(
+                                        int(st.session_state.current_run_id), drafts
+                                    )
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"Cascade repurposing failed: {str(e)}")
@@ -931,7 +1286,10 @@ def main() -> None:
             st.session_state.input_history = add_to_input_history(
                 st.session_state.input_history, input_text
             )
-            save_input_history(st.session_state.input_history)
+            save_input_history(
+                st.session_state.input_history,
+                workspace_id=active_workspace.id,
+            )
 
             SessionStateManager.reset_optimization_state()
             SessionStateManager.update(
@@ -946,27 +1304,58 @@ def main() -> None:
                 eval_model, use_cache=st.session_state.use_cache
             )
             adapter = get_dspy_adapter(adapter_key)
-            angle_explorer = ParallelAngleExplorerModule() if use_parallel else None
             style_examples = parse_style_examples_text(
                 st.session_state.style_examples_text
             )
+            use_gepa_now = active_compiled_voice and voice_strategy in (
+                "gepa",
+                "hybrid",
+            )
+            if voice_strategy in ("dynamic_few_shot", "hybrid"):
+                dyn_winners = retrieve_dynamic_few_shot_winners(
+                    query_text=st.session_state.optimizing_text,
+                    history_records=st.session_state.optimization_history,
+                    platform_id=active_platform.id,
+                    top_k=3,
+                )
+                style_examples = dyn_winners + style_examples
+
             platform_ctx = build_platform_context_note(
                 active_platform,
                 active_persona,
                 language=output_language,
                 arabic_dialect=arabic_dialect,
+                fact_vault_text=fact_vault_text,
             )
             compiled_loaded = False
 
+            angle_explorer = ParallelAngleExplorerModule() if use_parallel else None
+            if angle_explorer is not None and use_gepa_now:
+                if apply_compiled_profile_to_module(
+                    angle_explorer,
+                    active_platform.id,
+                    workspace_id=active_workspace.id,
+                ):
+                    compiled_loaded = True
+
             if active_platform.kind == "multi":
+                drafter_mod = ThreadDrafterModule(platform=active_platform)
                 refiner_mod = SurgicalTweetRefinerModule(platform=active_platform)
-                if active_compiled_voice:
-                    compiled_loaded = apply_compiled_profile_to_module(
-                        refiner_mod, active_platform.id
+                if use_gepa_now:
+                    d_ok = apply_compiled_profile_to_module(
+                        drafter_mod,
+                        active_platform.id,
+                        workspace_id=active_workspace.id,
                     )
+                    r_ok = apply_compiled_profile_to_module(
+                        refiner_mod,
+                        active_platform.id,
+                        workspace_id=active_workspace.id,
+                    )
+                    compiled_loaded = compiled_loaded or d_ok or r_ok
                 optimizer = SurgicalThreadOptimizer(
                     outliner=ThreadOutlineModule(),
-                    drafter=ThreadDrafterModule(platform=active_platform),
+                    drafter=drafter_mod,
                     refiner=refiner_mod,
                     evaluator=ThreadEvaluatorModule(),
                     categories=active_categories,
@@ -983,11 +1372,19 @@ def main() -> None:
                     run_seed=st.session_state.run_seed,
                     reserve_numbering=st.session_state.add_numbering,
                     enable_streaming=enable_streaming,
+                    banned_phrases=banned_phrases,
                     pricing_map=pricing_map,
                 )
             elif optimization_strategy == "pairwise":
+                pairwise_explorer = ParallelAngleExplorerModule()
+                if use_gepa_now:
+                    compiled_loaded = apply_compiled_profile_to_module(
+                        pairwise_explorer,
+                        active_platform.id,
+                        workspace_id=active_workspace.id,
+                    )
                 optimizer = PairwiseTournamentOptimizer(
-                    angle_explorer=ParallelAngleExplorerModule(),
+                    angle_explorer=pairwise_explorer,
                     pairwise_judge=PairwiseJudgeModule(),
                     evaluator=TweetEvaluatorModule(),
                     categories=active_categories,
@@ -999,13 +1396,19 @@ def main() -> None:
                     style_examples=style_examples,
                     run_seed=st.session_state.run_seed,
                     polish_draft=polish_draft,
+                    banned_phrases=banned_phrases,
                     pricing_map=pricing_map,
                 )
             else:
                 gen_mod = TweetGeneratorModule(platform=active_platform)
-                if active_compiled_voice:
-                    compiled_loaded = apply_compiled_profile_to_module(
-                        gen_mod, active_platform.id
+                if use_gepa_now:
+                    compiled_loaded = (
+                        apply_compiled_profile_to_module(
+                            gen_mod,
+                            active_platform.id,
+                            workspace_id=active_workspace.id,
+                        )
+                        or compiled_loaded
                     )
                 optimizer = HillClimbingOptimizer(
                     generator=gen_mod,
@@ -1023,6 +1426,7 @@ def main() -> None:
                     run_seed=st.session_state.run_seed,
                     enable_streaming=enable_streaming,
                     polish_draft=polish_draft,
+                    banned_phrases=banned_phrases,
                     pricing_map=pricing_map,
                 )
 
@@ -1046,7 +1450,11 @@ def main() -> None:
                 st.session_state.stop_requested = False
                 st.rerun()
 
-        render_saved_results_history(st.session_state.optimization_history)
+        render_saved_results_history(
+            st.session_state.optimization_history,
+            export_json_str=export_database_json(),
+            workspace_id=active_workspace.id,
+        )
 
 
 if __name__ == "__main__":

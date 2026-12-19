@@ -361,8 +361,9 @@ def test_apptest_anchor_platform_switch_persists_to_disk(
     anchor_select.select("linkedin_post").run()
     assert not at.exception
 
-    persisted = json.loads(settings_file.read_text(encoding="utf-8"))
+    persisted = utils.load_settings()
     assert persisted["platform_id"] == "linkedin_post"
+    assert (settings_file.parent / "post_optimizer.db").exists()
 
 
 def test_apptest_deep_optimize_no_crash_and_error_persists_across_rerun(

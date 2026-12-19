@@ -24,6 +24,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_FILE = PROJECT_ROOT / ".env"
 DATA_DIR = PROJECT_ROOT / "data"
 
+DB_FILE = str(DATA_DIR / "post_optimizer.db")
+BACKUP_DIR = str(DATA_DIR / "backups")
+
 CATEGORIES_FILE = str(DATA_DIR / "categories.json")
 THREAD_CATEGORIES_FILE = str(DATA_DIR / "thread_categories.json")
 PLATFORM_CATEGORIES_FILE = str(DATA_DIR / "platform_categories.json")
@@ -31,6 +34,64 @@ SETTINGS_FILE = str(DATA_DIR / "settings.json")
 HISTORY_FILE = str(DATA_DIR / "input_history.json")
 OPTIMIZATION_HISTORY_FILE = str(DATA_DIR / "optimization_history.json")
 COMPILED_PROFILES_DIR = str(DATA_DIR / "compiled_profiles")
+
+# Workspace, Fact Vault & Voice Learning Defaults (Phase 2 / v10)
+DEFAULT_WORKSPACE_ID = "default"
+DEFAULT_WORKSPACE_NAME = "Default Studio"
+DEFAULT_VOICE_STRATEGY = "dynamic_few_shot"
+AUTO_VOICE_NUDGE_THRESHOLD = 5
+
+OUTCOME_TAG_HIGH = "high_engagement"
+OUTCOME_TAG_WEAK = "weak"
+
+VOICE_STRATEGIES: Dict[str, str] = {
+    "⚡ Dynamic Few-Shot Winners (Default — Best Quality/$)": "dynamic_few_shot",
+    "🧠 Fixed GEPA Compiled Profile": "gepa",
+    "🚀 Hybrid (Dynamic Few-Shot + GEPA)": "hybrid",
+}
+
+FACT_VAULT_CATEGORIES: List[str] = [
+    "Product & Features",
+    "Pricing & Offers",
+    "Links & Contacts / DM",
+    "Target Audience",
+    "Brand Rules & Voice",
+]
+
+# AI-Slop Visual Highlighter Phrase Catalog (Arabic & English)
+AI_SLOP_PHRASES_AR: List[str] = [
+    "في عالم اليوم المتسارع",
+    "في عالم متسارع",
+    "إطلاق العنان",
+    "أطلق العنان",
+    "ثورة حقيقية",
+    "نقلة نوعية",
+    "في عصر الذكاء الاصطناعي",
+    "لا يخفى على أحد",
+    "رحلة استثنائية",
+    "تغيير قواعد اللعبة",
+    "في نهاية المطاف",
+    "خطوة نحو المستقبل",
+]
+
+AI_SLOP_PHRASES_EN: List[str] = [
+    "delve",
+    "unlock",
+    "game-changer",
+    "game changer",
+    "landscape",
+    "leverage",
+    "tapestry",
+    "in today's fast-paced world",
+    "in today’s fast-paced world",
+    "revolutionize",
+    "elevate your",
+    "seamlessly",
+    "testament to",
+    "embark on a journey",
+    "cutting-edge",
+    "paradigm shift",
+]
 
 # Backwards-compatible profile filenames per platform_id
 PROFILE_FILENAMES: Dict[str, str] = {
@@ -164,7 +225,7 @@ COLOR_FAILURE = "#DC2626"
 COLOR_NEUTRAL = "var(--text-color)"
 
 # UI Configuration
-PAGE_TITLE = "Content Studio — DSPy Social Optimizer v9"
+PAGE_TITLE = "Content Studio — DSPy Social Optimizer v10"
 PAGE_LAYOUT = "wide"
 HISTORY_RECENT_INDICATOR = "🕐 "
 HISTORY_RECENT_COUNT = 3

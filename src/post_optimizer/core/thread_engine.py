@@ -184,6 +184,7 @@ class ThreadDrafterModule(dspy.Module):
         max_chars: int = TWEET_MAX_LENGTH,
         style_examples: Optional[List[str]] = None,
         platform_context: str = "",
+        banned_phrases: Optional[Sequence[str]] = None,
     ) -> List[str]:
         self.last_usage = TokenUsage()
         base_style = format_style_examples(
@@ -225,6 +226,7 @@ class ThreadDrafterModule(dspy.Module):
                 platform=self.platform,
                 expected_count=len(beats),
                 custom_max_chars=max_chars,
+                banned_phrases=banned_phrases,
             )
             last_val = val
             if val.is_valid:
@@ -239,6 +241,7 @@ class ThreadDrafterModule(dspy.Module):
                 platform=self.platform,
                 expected_count=None,
                 custom_max_chars=max_chars,
+                banned_phrases=banned_phrases,
             ).is_valid
         ):
             return cleaned
@@ -278,6 +281,7 @@ class SurgicalTweetRefinerModule(dspy.Module):
         style_examples: Optional[List[str]] = None,
         platform_context: str = "",
         max_chars: int = TWEET_MAX_LENGTH,
+        banned_phrases: Optional[Sequence[str]] = None,
         on_stream_chunk: Optional[Callable[[str], None]] = None,
         enable_streaming: bool = False,
     ) -> str:
@@ -332,6 +336,7 @@ class SurgicalTweetRefinerModule(dspy.Module):
                 platform=self.platform,
                 custom_max_chars=max_chars,
                 strip_numbering=True,
+                banned_phrases=banned_phrases,
             )
             last_val = val
             if val.is_valid:

@@ -29,6 +29,7 @@ from post_optimizer.constants import (
     DEFAULT_STUDIO_MODE,
     DEFAULT_USE_CACHE,
     DEFAULT_USE_COMPILED_VOICE,
+    DEFAULT_VOICE_STRATEGY,
     HISTORY_FILE,
     MAX_HISTORY_ITEMS,
     MAX_OPTIMIZATION_HISTORY_ITEMS,
@@ -100,6 +101,7 @@ def get_default_settings() -> Dict[str, Any]:
         "free_models_only": DEFAULT_FREE_MODELS_ONLY,
         "studio_mode": DEFAULT_STUDIO_MODE,
         "optimization_strategy": DEFAULT_OPTIMIZATION_STRATEGY,
+        "voice_strategy": DEFAULT_VOICE_STRATEGY,
     }
 
 
@@ -192,6 +194,13 @@ def load_settings(settings_file: str = SETTINGS_FILE) -> Dict[str, Any]:
                     "hill_climbing",
                 ):
                     merged["optimization_strategy"] = DEFAULT_OPTIMIZATION_STRATEGY
+
+                if merged.get("voice_strategy") not in (
+                    "dynamic_few_shot",
+                    "gepa",
+                    "hybrid",
+                ):
+                    merged["voice_strategy"] = DEFAULT_VOICE_STRATEGY
 
                 has_paid_model = not is_free_model_id(
                     str(merged.get("selected_model", ""))

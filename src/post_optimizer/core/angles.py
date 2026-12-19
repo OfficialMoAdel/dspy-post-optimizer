@@ -21,6 +21,7 @@ from post_optimizer.helpers import (
     clean_tweet_text,
     collect_lm_history_usage,
     extract_prediction_usage,
+    find_banned_phrases,
     format_categories_for_prompt,
     format_style_examples,
     has_ai_preamble,
@@ -170,6 +171,7 @@ class ParallelAngleExplorerModule(dspy.Module):
         platform: Optional[PlatformProfile] = None,
         strip_numbering: bool = False,
         repair_invalid: bool = True,
+        banned_phrases: Optional[Sequence[str]] = None,
     ) -> Tuple[List[Dict[str, str]], List[Tuple[str, str]], List[Tuple[str, str]]]:
         """Generate 3 angles in parallel, validate through PostValidator, and optionally repair invalid ones."""
         self.last_usage = TokenUsage()
@@ -235,6 +237,7 @@ class ParallelAngleExplorerModule(dspy.Module):
                 platform=target_platform,
                 custom_max_chars=max_chars,
                 strip_numbering=strip_numbering,
+                banned_phrases=banned_phrases,
             )
 
             # One lightweight deterministic repair pass if a parallel angle overflowed/had preamble
@@ -275,6 +278,7 @@ class ParallelAngleExplorerModule(dspy.Module):
                         platform=target_platform,
                         custom_max_chars=max_chars,
                         strip_numbering=strip_numbering,
+                        banned_phrases=banned_phrases,
                     )
                     if rep_val.is_valid:
                         post_text = rep_text
@@ -292,7 +296,9 @@ class ParallelAngleExplorerModule(dspy.Module):
             )
             if val.is_valid:
                 valid_drafts.append((angle_label, post_text))
-            elif not has_ai_preamble(post_text):
+            elif not has_ai_preamble(post_text) and not find_banned_phrases(
+                post_text, banned_phrases
+            ):
                 fallback_non_empty.append((angle_label, post_text))
 
         self.last_candidates = candidates_meta
@@ -308,6 +314,7 @@ class ParallelAngleExplorerModule(dspy.Module):
         counts_urls_as_23: bool = True,
         platform: Optional[PlatformProfile] = None,
         strip_numbering: bool = False,
+        banned_phrases: Optional[Sequence[str]] = None,
     ) -> Tuple[str, List[Dict[str, str]]]:
         target_platform = platform or PlatformProfile(
             id="x_single" if counts_urls_as_23 else "custom",
@@ -329,6 +336,7 @@ class ParallelAngleExplorerModule(dspy.Module):
             platform=target_platform,
             strip_numbering=strip_numbering,
             repair_invalid=False,
+            banned_phrases=banned_phrases,
         )
 
         pool = valid_drafts or fallback_non_empty
@@ -370,6 +378,7 @@ class ParallelAngleExplorerModule(dspy.Module):
             platform=target_platform,
             custom_max_chars=max_chars,
             strip_numbering=strip_numbering,
+            banned_phrases=banned_phrases,
         )
         if best_val.is_valid:
             return best_post, candidates_meta
@@ -406,6 +415,7 @@ class PairwiseTournamentOptimizer:
         style_examples: Optional[List[str]] = None,
         run_seed: int = 0,
         polish_draft: bool = False,
+        banned_phrases: Optional[Sequence[str]] = None,
         pricing_map: Optional[Dict[str, ModelPricing]] = None,
         on_status: Optional[Callable[[str], None]] = None,
     ):
@@ -421,6 +431,7 @@ class PairwiseTournamentOptimizer:
         self.style_examples = style_examples or []
         self.run_seed = run_seed
         self.polish_draft = polish_draft
+        self.banned_phrases = list(banned_phrases) if banned_phrases else []
         self.pricing_map = pricing_map
         self.on_status = on_status
 
@@ -456,6 +467,7 @@ class PairwiseTournamentOptimizer:
                 platform=self.platform,
                 strip_numbering=False,
                 repair_invalid=True,
+                banned_phrases=self.banned_phrases,
             )
         gen_usage = collect_lm_history_usage(
             snap_gen,
@@ -471,7 +483,9 @@ class PairwiseTournamentOptimizer:
         # Only include user's original draft when explicitly requested via "Polish existing draft"
         if self.polish_draft:
             orig_val = PostValidator.validate_single(
-                initial_text, platform=self.platform
+                initial_text,
+                platform=self.platform,
+                banned_phrases=self.banned_phrases,
             )
             if orig_val.is_valid:
                 contenders.insert(

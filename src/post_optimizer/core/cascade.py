@@ -3,7 +3,7 @@ Any-to-Any Parallel Cascade Repurposer with deterministic PostValidator hard gat
 and explicit per-platform error reporting.
 """
 
-from typing import Any, List, Optional, Tuple, Union
+from typing import Any, List, Optional, Sequence, Tuple, Union
 
 import dspy
 
@@ -109,6 +109,8 @@ class CascadeRepurposerModule(dspy.Module):
         arabic_dialect: str = DEFAULT_ARABIC_DIALECT,
         style_examples: Optional[List[str]] = None,
         target_parts: int = 5,
+        fact_vault_text: str = "",
+        banned_phrases: Optional[Sequence[str]] = None,
     ) -> List[CascadeDraft]:
         self.last_usage = TokenUsage()
         if not target_platform_ids:
@@ -131,7 +133,11 @@ class CascadeRepurposerModule(dspy.Module):
             prof = get_platform_profile(pid)
             target_profiles.append(prof)
             rules = build_platform_context_note(
-                prof, persona, language=language, arabic_dialect=arabic_dialect
+                prof,
+                persona,
+                language=language,
+                arabic_dialect=arabic_dialect,
+                fact_vault_text=fact_vault_text,
             )
 
             if prof.kind == "multi":
@@ -222,6 +228,7 @@ class CascadeRepurposerModule(dspy.Module):
                     platform=prof,
                     expected_count=None,
                     custom_max_chars=per_item_budget,
+                    banned_phrases=banned_phrases,
                 )
                 if not val.is_valid and self.repair_attempts > 0:
                     repaired_parts, repaired_visual, repair_val = self._repair_multi(
@@ -230,6 +237,7 @@ class CascadeRepurposerModule(dspy.Module):
                         per_item_budget=per_item_budget,
                         feedback=val.feedback_line(),
                         active_lm=active_lm,
+                        banned_phrases=banned_phrases,
                     )
                     if repair_val.is_valid:
                         cleaned_parts = repaired_parts
@@ -263,13 +271,16 @@ class CascadeRepurposerModule(dspy.Module):
                 )
             else:
                 text = clean_tweet_text(str(getattr(pred, "adapted_content", "")))
-                val = PostValidator.validate_single(text, platform=prof)
+                val = PostValidator.validate_single(
+                    text, platform=prof, banned_phrases=banned_phrases
+                )
                 if not val.is_valid and self.repair_attempts > 0:
                     repaired_text, repaired_visual, repair_val = self._repair_single(
                         ex=ex,
                         prof=prof,
                         feedback=val.feedback_line(),
                         active_lm=active_lm,
+                        banned_phrases=banned_phrases,
                     )
                     if repair_val.is_valid:
                         text = repaired_text
@@ -311,6 +322,7 @@ class CascadeRepurposerModule(dspy.Module):
         prof: PlatformProfile,
         feedback: str,
         active_lm: Any,
+        banned_phrases: Optional[Sequence[str]] = None,
     ) -> Tuple[str, str, ValidationResult]:
         kwargs = dict(ex.inputs())
         kwargs["platform_rules"] = (
@@ -326,7 +338,13 @@ class CascadeRepurposerModule(dspy.Module):
             self.last_usage = self.last_usage + extract_prediction_usage(pred)
             text = clean_tweet_text(str(getattr(pred, "adapted_content", "")))
             visual = (getattr(pred, "visual_suggestion", "") or "").strip()
-            return text, visual, PostValidator.validate_single(text, platform=prof)
+            return (
+                text,
+                visual,
+                PostValidator.validate_single(
+                    text, platform=prof, banned_phrases=banned_phrases
+                ),
+            )
         except Exception as e:
             return (
                 "",
@@ -345,6 +363,7 @@ class CascadeRepurposerModule(dspy.Module):
         per_item_budget: int,
         feedback: str,
         active_lm: Any,
+        banned_phrases: Optional[Sequence[str]] = None,
     ) -> Tuple[List[str], str, ValidationResult]:
         kwargs = dict(ex.inputs())
         kwargs["platform_rules"] = (
@@ -372,6 +391,7 @@ class CascadeRepurposerModule(dspy.Module):
                     platform=prof,
                     expected_count=None,
                     custom_max_chars=per_item_budget,
+                    banned_phrases=banned_phrases,
                 ),
             )
         except Exception as e:

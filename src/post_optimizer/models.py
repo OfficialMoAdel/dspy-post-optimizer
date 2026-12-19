@@ -60,6 +60,8 @@ class CompiledProfileInfo(BaseModel):
     exists: bool = False
     saved_at: str = ""
     num_examples: int = 0
+    val_examples: int = 0
+    eval_split_label: str = "Train Score"
     reflection_model: str = ""
     generator_model: str = ""
     adapter_used: str = "xml"
@@ -68,6 +70,44 @@ class CompiledProfileInfo(BaseModel):
     baseline_val_score: Optional[float] = None
     best_val_score: Optional[float] = None
     candidates_explored: int = 0
+
+
+class VoiceNudgeStatus(BaseModel):
+    """Status indicating whether enough new real winners accumulated to refresh a voice profile."""
+
+    workspace_id: str
+    platform_id: str
+    total_winners: int = 0
+    last_trained_count: int = 0
+    new_winners_since_train: int = 0
+    threshold: int = 5
+    should_nudge: bool = False
+
+
+class VoiceStrategyMetrics(BaseModel):
+    """Holdout evaluation metrics for a single voice-learning strategy."""
+
+    strategy: str
+    holdout_score: float
+    voice_alignment_score: float
+    language_preserved_rate: float
+    persona_preserved_rate: float
+    total_tokens: int = 0
+    total_cost_usd: float = 0.0
+    quality_per_dollar: float = 0.0
+
+
+class VoiceABBenchmarkResult(BaseModel):
+    """Comparison of Baseline vs Dynamic Few-Shot vs Fixed GEPA on a held-out test split."""
+
+    platform_id: str
+    train_count: int
+    holdout_count: int
+    baseline: VoiceStrategyMetrics
+    dynamic_few_shot: VoiceStrategyMetrics
+    fixed_gepa: VoiceStrategyMetrics
+    recommended_strategy: str
+    reasoning: str
 
 
 class CategoryConfig(BaseModel):
@@ -309,13 +349,17 @@ class OptimizationStepResult(BaseModel):
 
 
 class OptimizationRecord(BaseModel):
-    """Persisted record of a completed optimization run (backwards-compatible with v7)."""
+    """Persisted record of a completed optimization run (SQLite + legacy JSON compatible)."""
 
+    id: Optional[int] = None
+    workspace_id: str = "default"
     timestamp: str
     mode: str = "single"  # legacy 'single'/'thread' or platform_id like 'linkedin_post'
     platform_id: str = "x_single"
     input_text: str
     best_output: Union[str, List[str]]
+    human_final_output: Optional[Union[str, List[str]]] = None
+    outcome_tag: Optional[str] = None
     best_score: float
     iterations_run: int
     generator_model: str
@@ -325,3 +369,66 @@ class OptimizationRecord(BaseModel):
     cost_usd: float = 0.0
     adapter_used: str = "xml"
     used_compiled_voice: bool = False
+
+
+class Workspace(BaseModel):
+    """Isolated brand/client workspace stored in SQLite."""
+
+    id: str
+    name: str
+    active_platforms: List[str] = Field(default_factory=list)
+    default_persona: str = "tech_practitioner"
+    default_dialect: str = "professional_modern"
+    created_at: str = ""
+
+
+class FactVaultEntry(BaseModel):
+    """Factual brand grounding item and banned phrases stored per workspace."""
+
+    id: Optional[int] = None
+    workspace_id: str = "default"
+    category: str
+    content: str
+    banned_phrases: List[str] = Field(default_factory=list)
+    updated_at: str = ""
+
+
+class CascadeOutputRecord(BaseModel):
+    """Persisted Cascade output linked to a parent run in SQLite."""
+
+    id: Optional[int] = None
+    run_id: int
+    target_platform_id: str
+    content: Union[str, List[str]] = ""
+    visual_idea: str = ""
+    error_text: Optional[str] = None
+
+
+class VoiceProfileRecord(BaseModel):
+    """Persisted voice profile metadata stored in SQLite per workspace/platform."""
+
+    id: Optional[int] = None
+    workspace_id: str = "default"
+    platform_id: str
+    dialect: str = "professional_modern"
+    strategy: str = "gepa"
+    artifact_path: str
+    val_metrics: Dict[str, Any] = Field(default_factory=dict)
+    trained_on_count: int = 0
+    updated_at: str = ""
+
+
+class MigrationReport(BaseModel):
+    """Structured outcome returned by one-time JSON -> SQLite migration."""
+
+    migrated: bool = False
+    already_migrated: bool = False
+    db_path: str = ""
+    backup_dir: Optional[str] = None
+    backed_up_files: List[str] = Field(default_factory=list)
+    workspaces_count: int = 0
+    rubrics_count: int = 0
+    runs_count: int = 0
+    input_history_count: int = 0
+    voice_profiles_count: int = 0
+    warnings: List[str] = Field(default_factory=list)

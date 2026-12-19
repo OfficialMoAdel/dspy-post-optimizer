@@ -12,6 +12,7 @@ import streamlit as st
 from post_optimizer.constants import (
     DEFAULT_EVALUATOR_MODEL,
     DEFAULT_USE_CACHE,
+    DEFAULT_WORKSPACE_ID,
     EVALUATOR_TEMPERATURE,
     GENERATOR_BASE_TEMPERATURE,
 )
@@ -86,18 +87,22 @@ def cached_openrouter_catalog(
 @st.cache_data(show_spinner=False)
 def _load_profile_info_cached(
     platform_id: str,
+    workspace_id: str,
     profile_path: str,
     mtime_ns: int,
 ) -> CompiledProfileInfo:
     _ = profile_path, mtime_ns
-    return get_profile_info(platform_id)
+    return get_profile_info(platform_id, workspace_id=workspace_id)
 
 
-def cached_get_profile_info(platform_id: str) -> CompiledProfileInfo:
+def cached_get_profile_info(
+    platform_id: str,
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+) -> CompiledProfileInfo:
     """Avoid re-reading GEPA profile JSON from disk on every rerun unless mtime changed."""
-    path = get_profile_path(platform_id)
+    path = get_profile_path(platform_id, workspace_id=workspace_id)
     try:
         mtime_ns = os.stat(path).st_mtime_ns
     except OSError:
         mtime_ns = -1
-    return _load_profile_info_cached(platform_id, path, mtime_ns)
+    return _load_profile_info_cached(platform_id, workspace_id, path, mtime_ns)

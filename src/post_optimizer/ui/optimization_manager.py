@@ -10,7 +10,7 @@ from typing import Any, Union
 
 import streamlit as st
 
-from post_optimizer.constants import ITERATION_SLEEP_TIME
+from post_optimizer.constants import DEFAULT_WORKSPACE_ID, ITERATION_SLEEP_TIME
 from post_optimizer.core.angles import PairwiseTournamentOptimizer
 from post_optimizer.core.hill_climbing import (
     HillClimbingOptimizer,
@@ -56,7 +56,9 @@ class OptimizationManager:
         active_cats = st.session_state.platform_categories.get(
             platform.id, platform.default_categories
         )
+        workspace_id = st.session_state.get("active_workspace_id", DEFAULT_WORKSPACE_ID)
         record = OptimizationRecord(
+            workspace_id=workspace_id,
             timestamp=run_timestamp,
             mode="thread" if platform.kind == "multi" else "single",
             platform_id=platform.id,
@@ -73,13 +75,23 @@ class OptimizationManager:
             used_compiled_voice=used_compiled_voice,
         )
         if record_inserted and st.session_state.optimization_history:
+            prev_id = getattr(st.session_state.optimization_history[0], "id", None)
+            if prev_id is not None:
+                record = record.model_copy(update={"id": prev_id})
             st.session_state.optimization_history[0] = record
         else:
             st.session_state.optimization_history = add_optimization_record(
                 st.session_state.optimization_history, record
             )
             record_inserted = True
-        save_optimization_history(st.session_state.optimization_history)
+        persisted = save_optimization_history(
+            st.session_state.optimization_history,
+            workspace_id=workspace_id,
+        )
+        if persisted:
+            st.session_state.optimization_history = persisted
+            if persisted[0].id is not None:
+                st.session_state.current_run_id = persisted[0].id
         return record_inserted
 
     def run_pairwise(

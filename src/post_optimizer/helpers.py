@@ -4,6 +4,7 @@ platform-aware length checks, category normalization, diffing, and formatting (v
 """
 
 import difflib
+import hashlib
 import html
 import re
 import unicodedata
@@ -11,6 +12,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from post_optimizer.constants import (
     AI_PREAMBLE_PREFIXES,
+    AI_SLOP_PHRASES_AR,
+    AI_SLOP_PHRASES_EN,
     DEFAULT_ACTIVE_PLATFORMS,
     DEFAULT_ADAPTER,
     DEFAULT_ARABIC_DIALECT,
@@ -23,6 +26,8 @@ from post_optimizer.constants import (
     DEFAULT_PLATFORM_ID,
     DEFAULT_STUDIO_MODE,
     DEFAULT_USE_COMPILED_VOICE,
+    DEFAULT_VOICE_STRATEGY,
+    DEFAULT_WORKSPACE_ID,
     MAX_SCORE,
     THREAD_NUMBERING_RESERVE,
     TWEET_MAX_LENGTH,
@@ -31,6 +36,7 @@ from post_optimizer.constants import (
 from post_optimizer.models import (
     CategoryConfig,
     EvaluationResult,
+    FactVaultEntry,
     FailedAttempt,
     ModelPricing,
     PlatformProfile,
@@ -337,6 +343,175 @@ def has_ai_preamble(tweet: str) -> bool:
     return any(lower.startswith(prefix) for prefix in AI_PREAMBLE_PREFIXES)
 
 
+def _phrase_pattern(phrase: str) -> re.Pattern[str]:
+    """Build a case-insensitive regex matching English word boundaries and Arabic substrings cleanly."""
+    cleaned = phrase.strip()
+    escaped = re.escape(cleaned)
+    # Apply word-boundary guards when phrase starts/ends with ASCII word characters
+    starts_ascii_word = bool(re.match(r"^[A-Za-z0-9_]", cleaned))
+    ends_ascii_word = bool(re.search(r"[A-Za-z0-9_]$", cleaned))
+    prefix = r"(?<![A-Za-z0-9_])" if starts_ascii_word else ""
+    suffix = r"(?![A-Za-z0-9_])" if ends_ascii_word else ""
+    return re.compile(f"{prefix}{escaped}{suffix}", re.IGNORECASE)
+
+
+def find_banned_phrases(
+    text: str,
+    banned_phrases: Optional[Sequence[str]],
+) -> List[str]:
+    """Return every banned phrase from Fact Vault found in `text` (case-insensitive, deduplicated)."""
+    if not text or not banned_phrases:
+        return []
+    matched: List[str] = []
+    seen_lower: set[str] = set()
+    for raw in banned_phrases:
+        phrase = str(raw or "").strip()
+        if not phrase:
+            continue
+        key = phrase.lower()
+        if key in seen_lower:
+            continue
+        if _phrase_pattern(phrase).search(text):
+            seen_lower.add(key)
+            matched.append(phrase)
+    return matched
+
+
+def parse_banned_phrases_text(raw_text: str) -> List[str]:
+    """Parse comma/Arabic-comma/newline-separated banned phrases into a deduplicated list."""
+    if not raw_text or not raw_text.strip():
+        return []
+    parts = re.split(r"[,،\n]+", raw_text)
+    result: List[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        cleaned = part.strip()
+        if cleaned and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            result.append(cleaned)
+    return result
+
+
+def format_fact_vault_for_prompt(
+    facts: Optional[Sequence[FactVaultEntry]],
+) -> Tuple[str, List[str]]:
+    """
+    Compile workspace Fact Vault entries into a deterministic grounding prompt block
+    and a deduplicated list of banned phrases for PostValidator enforcement.
+    """
+    if not facts:
+        return "", []
+
+    fact_lines: List[str] = []
+    banned: List[str] = []
+    seen_banned: set[str] = set()
+
+    for entry in facts:
+        content = (entry.content or "").strip()
+        if content:
+            cat = (entry.category or "Fact").strip()
+            fact_lines.append(f"- [{cat}]: {content}")
+        for raw_bp in entry.banned_phrases or []:
+            bp = str(raw_bp or "").strip()
+            if bp and bp.lower() not in seen_banned:
+                seen_banned.add(bp.lower())
+                banned.append(bp)
+
+    blocks: List[str] = []
+    if fact_lines:
+        blocks.append(
+            "Verified Brand Facts (Fact Vault — treat as ground truth for features, pricing, links, "
+            "audience, and DM/contact instructions; NEVER contradict or invent facts):\n"
+            + "\n".join(fact_lines)
+        )
+    if banned:
+        blocks.append(
+            "STRICTLY BANNED PHRASES (NEVER include any of these words/phrases): "
+            + ", ".join(banned)
+        )
+
+    return "\n\n".join(blocks), banned
+
+
+def detect_ai_slop(
+    text: str,
+    extra_phrases: Optional[Sequence[str]] = None,
+) -> List[str]:
+    """Detect Arabic & English AI-slop clichés present in `text`."""
+    if not text:
+        return []
+    catalog: List[str] = list(AI_SLOP_PHRASES_AR) + list(AI_SLOP_PHRASES_EN)
+    if extra_phrases:
+        catalog.extend(extra_phrases)
+    return find_banned_phrases(text, catalog)
+
+
+def render_ai_slop_highlighted_html(
+    text: str,
+    extra_phrases: Optional[Sequence[str]] = None,
+) -> Tuple[str, List[str]]:
+    """
+    Escape `text` safely for HTML and highlight detected Arabic/English AI-slop clichés
+    using `<mark class="slop-mark">...</mark>`. Returns (safe_html, matched_phrases).
+    """
+    if not text:
+        return "", []
+
+    catalog: List[str] = list(AI_SLOP_PHRASES_AR) + list(AI_SLOP_PHRASES_EN)
+    if extra_phrases:
+        catalog.extend(extra_phrases)
+
+    # Deduplicate and sort longest-first so multi-word phrases match before single words
+    deduped: List[str] = []
+    seen: set[str] = set()
+    for item in catalog:
+        cleaned = str(item or "").strip()
+        if cleaned and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            deduped.append(cleaned)
+    deduped.sort(key=len, reverse=True)
+
+    if not deduped:
+        return html.escape(text), []
+
+    sub_patterns = [_phrase_pattern(p).pattern for p in deduped]
+    combined = re.compile("|".join(f"(?:{pat})" for pat in sub_patterns), re.IGNORECASE)
+
+    out_chunks: List[str] = []
+    matched: List[str] = []
+    matched_seen: set[str] = set()
+    last_end = 0
+
+    for match in combined.finditer(text):
+        start, end = match.span()
+        if start > last_end:
+            out_chunks.append(html.escape(text[last_end:start]))
+        seg = text[start:end]
+        out_chunks.append(
+            f'<mark class="slop-mark" title="AI cliché — consider rewriting">{html.escape(seg)}</mark>'
+        )
+        key = seg.lower()
+        if key not in matched_seen:
+            matched_seen.add(key)
+            matched.append(seg)
+        last_end = end
+
+    if last_end < len(text):
+        out_chunks.append(html.escape(text[last_end:]))
+
+    return "".join(out_chunks), matched
+
+
+def slugify_workspace_id(name: str) -> str:
+    """Build a clean filesystem/SQLite-safe workspace ID from English or Arabic names."""
+    raw = (name or "").strip()
+    slug = re.sub(r"[^a-z0-9]+", "_", raw.lower()).strip("_")
+    if slug and slug != "default":
+        return slug[:40]
+    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
+    return f"ws_{digest}"
+
+
 def is_valid_tweet(
     tweet: str,
     max_length: int = TWEET_MAX_LENGTH,
@@ -540,6 +715,8 @@ def build_settings_dict(
     arabic_dialect: str = DEFAULT_ARABIC_DIALECT,
     studio_mode: str = DEFAULT_STUDIO_MODE,
     optimization_strategy: str = DEFAULT_OPTIMIZATION_STRATEGY,
+    active_workspace_id: str = DEFAULT_WORKSPACE_ID,
+    voice_strategy: str = DEFAULT_VOICE_STRATEGY,
 ) -> Dict[str, Any]:
     return {
         "selected_model": selected_model,
@@ -559,6 +736,8 @@ def build_settings_dict(
         "arabic_dialect": arabic_dialect,
         "studio_mode": studio_mode,
         "optimization_strategy": optimization_strategy,
+        "active_workspace_id": active_workspace_id,
+        "voice_strategy": voice_strategy,
     }
 
 

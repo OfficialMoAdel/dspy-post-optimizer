@@ -3,7 +3,7 @@ One-Click Surgical Post Steerer with deterministic Python-enforced `locked_prefi
 and PostValidator hard gate (v9).
 """
 
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 import dspy
 
@@ -106,6 +106,7 @@ class SurgicalPostSteererModule(dspy.Module):
         platform_context: str = "",
         style_examples: Optional[List[str]] = None,
         locked_prefix: str = "",
+        banned_phrases: Optional[Sequence[str]] = None,
     ) -> SteerResult:
         self.last_usage = TokenUsage()
         prefix = (locked_prefix or "").strip()
@@ -142,7 +143,9 @@ class SurgicalPostSteererModule(dspy.Module):
             raw_text = clean_tweet_text(str(getattr(pred, "steered_post", "")))
             candidate = enforce_locked_prefix(raw_text, prefix) if prefix else raw_text
 
-            val = PostValidator.validate_single(candidate, platform=self.platform)
+            val = PostValidator.validate_single(
+                candidate, platform=self.platform, banned_phrases=banned_phrases
+            )
             last_val = val
             if val.is_valid:
                 return SteerResult(

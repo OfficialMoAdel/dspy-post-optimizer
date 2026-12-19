@@ -18,12 +18,16 @@ from post_optimizer.constants import (
     COLOR_FAILURE,
     COLOR_NEUTRAL,
     COLOR_SUCCESS,
+    DEFAULT_WORKSPACE_ID,
+    FACT_VAULT_CATEGORIES,
     GEPA_DEFAULT_BUDGET,
     GEPA_MAX_BUDGET,
     GEPA_MIN_BUDGET,
     GEPA_MIN_EXAMPLES,
     LANGUAGE_OPTIONS,
     MAX_SCORE,
+    OUTCOME_TAG_HIGH,
+    OUTCOME_TAG_WEAK,
 )
 from post_optimizer.core.gepa_trainer import (
     build_gepa_dataset,
@@ -31,11 +35,14 @@ from post_optimizer.core.gepa_trainer import (
     delete_compiled_profile,
     is_gepa_available,
 )
+from post_optimizer.core.voice_learning import is_real_world_winner
 from post_optimizer.helpers import (
     format_thread_for_export,
     is_rtl_text,
+    parse_banned_phrases_text,
     parse_style_examples_text,
     platform_effective_length,
+    render_ai_slop_highlighted_html,
     render_word_diff_html,
     thread_tweet_max_length,
     truncate_category_display,
@@ -45,12 +52,16 @@ from post_optimizer.models import (
     CascadeDraft,
     CategoryConfig,
     EvaluationResult,
+    FactVaultEntry,
     OptimizationRecord,
     PairwiseMatchup,
     PersonaPreset,
     PlatformProfile,
     RouteRecommendation,
     TokenUsage,
+    VoiceNudgeStatus,
+    VoiceProfileRecord,
+    Workspace,
 )
 from post_optimizer.platforms import STEERING_PRESETS, get_platform_profile
 from post_optimizer.ui.cache import (
@@ -58,7 +69,15 @@ from post_optimizer.ui.cache import (
     get_cached_dspy_lm,
     get_cached_evaluator_lm,
 )
-from post_optimizer.utils import save_all_platform_categories
+from post_optimizer.utils import (
+    delete_fact,
+    list_facts,
+    load_optimization_history,
+    save_all_platform_categories,
+    update_run_feedback,
+    upsert_fact,
+    upsert_voice_profile_record,
+)
 
 
 def render_custom_css() -> None:
@@ -269,6 +288,21 @@ def render_custom_css() -> None:
                 border-radius: 3px;
             }
 
+            .slop-mark {
+                background-color: color-mix(in srgb, #D97706 24%, transparent);
+                color: inherit;
+                border-bottom: 1.5px solid #D97706;
+                padding: 0 2px;
+                border-radius: 3px;
+            }
+            .slop-note {
+                margin-top: 0.35rem;
+                margin-bottom: 0.75rem;
+                font-size: var(--text-sm);
+                color: var(--studio-warn);
+                line-height: 1.45;
+            }
+
             .telemetry-strip {
                 display: flex;
                 flex-wrap: wrap;
@@ -299,12 +333,16 @@ def render_custom_css() -> None:
     )
 
 
-def render_main_header(studio_mode: str = "creator") -> None:
+def render_main_header(
+    studio_mode: str = "creator",
+    workspace_name: str = "",
+) -> None:
     """Compact architectural masthead opening directly into the live workspace."""
+    ws_prefix = f"{workspace_name} · " if workspace_name else ""
     mode_desc = (
-        "Platform-native drafting, inline editing, and instant repurposing for English and Arabic."
+        f"{ws_prefix}Platform-native drafting, inline editing, and instant repurposing for English and Arabic."
         if studio_mode == "creator"
-        else "DSPy Lab Mode active: full model, adapter, rubric, and telemetry controls enabled."
+        else f"{ws_prefix}DSPy Lab Mode active: full model, adapter, rubric, and telemetry controls enabled."
     )
     st.markdown(
         f'<header class="studio-masthead">'
@@ -352,7 +390,10 @@ def split_at_fold_line(text: str, fold_chars: Optional[int]) -> Tuple[str, str]:
     return text[:cut].rstrip(), text[cut:].lstrip()
 
 
-def render_category_management(platform: PlatformProfile) -> None:
+def render_category_management(
+    platform: PlatformProfile,
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+) -> None:
     all_cats: Dict[str, List[CategoryConfig]] = st.session_state.platform_categories
     categories: List[CategoryConfig] = all_cats.setdefault(
         platform.id,
@@ -365,12 +406,12 @@ def render_category_management(platform: PlatformProfile) -> None:
         cat_name = st.text_input(
             "Name",
             placeholder="e.g., Above-the-Fold Hook",
-            key=f"new_cat_name_{platform.id}",
+            key=f"new_cat_name_{workspace_id}_{platform.id}",
         )
         cat_desc = st.text_area(
             "Description",
             placeholder="What should the judge reward or penalize?",
-            key=f"new_cat_desc_{platform.id}",
+            key=f"new_cat_desc_{workspace_id}_{platform.id}",
         )
         cat_weight = st.slider(
             "Weight",
@@ -378,9 +419,9 @@ def render_category_management(platform: PlatformProfile) -> None:
             max_value=3.0,
             value=1.0,
             step=0.1,
-            key=f"new_cat_weight_{platform.id}",
+            key=f"new_cat_weight_{workspace_id}_{platform.id}",
         )
-        if st.button("Add category", key=f"add_cat_btn_{platform.id}"):
+        if st.button("Add category", key=f"add_cat_btn_{workspace_id}_{platform.id}"):
             if cat_name.strip():
                 categories.append(
                     CategoryConfig(
@@ -389,7 +430,7 @@ def render_category_management(platform: PlatformProfile) -> None:
                         weight=cat_weight,
                     )
                 )
-                save_all_platform_categories(all_cats)
+                save_all_platform_categories(all_cats, workspace_id=workspace_id)
                 st.rerun()
 
     if categories:
@@ -404,9 +445,13 @@ def render_category_management(platform: PlatformProfile) -> None:
                     unsafe_allow_html=True,
                 )
             with col2:
-                if st.button("✕", key=f"del_{platform.id}_{i}", help="Delete category"):
+                if st.button(
+                    "✕",
+                    key=f"del_{workspace_id}_{platform.id}_{i}",
+                    help="Delete category",
+                ):
                     categories.pop(i)
-                    save_all_platform_categories(all_cats)
+                    save_all_platform_categories(all_cats, workspace_id=workspace_id)
                     st.rerun()
     else:
         st.warning("Add at least one category to enable generation.")
@@ -457,6 +502,7 @@ def render_preview_workspace(
     parallel_candidates: Optional[List[Dict[str, str]]] = None,
     selected_angle_index: int = 0,
     steer_disabled: bool = False,
+    banned_phrases: Optional[List[str]] = None,
 ) -> Tuple[Optional[Union[str, List[str]]], Optional[int], Optional[str]]:
     """
     Render the main Preview tab:
@@ -574,13 +620,14 @@ def render_preview_workspace(
                     saved_edit = edited_str.strip()
         return saved_edit, switched_angle_idx, None
 
-    # Rendered Native Preview (Multi-Part vs Single with Fold Line)
+    # Rendered Native Preview (Multi-Part vs Single with Fold Line & AI-Slop Visual Highlighter)
     if platform.kind == "multi" and isinstance(best_content, list):
         budget = thread_tweet_max_length(
             reserve_numbering=add_numbering and platform.id == "x_thread",
             base_max_chars=platform.max_chars,
         )
         total = len(best_content)
+        detected_slop_all: List[str] = []
         for idx, part in enumerate(best_content):
             is_target = target_tweet_index == idx
             card_cls = "thread-card thread-card-target" if is_target else "thread-card"
@@ -588,12 +635,24 @@ def render_preview_workspace(
             label = f"{platform.item_label} {idx + 1}/{total}" + (
                 " (last refined)" if is_target else ""
             )
+            part_html, part_slop = render_ai_slop_highlighted_html(
+                part, extra_phrases=banned_phrases
+            )
+            for s in part_slop:
+                if s.lower() not in {x.lower() for x in detected_slop_all}:
+                    detected_slop_all.append(s)
             st.markdown(
                 f'<div class="{card_cls}">'
                 f'<div class="studio-meta-row"><strong>{html.escape(label)}</strong>'
                 f'{_char_badge(part, platform, custom_budget=budget)}</div>'
-                f'<p class="post-body{rtl_cls}">{html.escape(part)}</p>'
+                f'<p class="post-body{rtl_cls}">{part_html}</p>'
                 f"</div>",
+                unsafe_allow_html=True,
+            )
+        if detected_slop_all:
+            st.markdown(
+                f'<div class="slop-note">AI-slop / cliché phrases highlighted: '
+                f"{html.escape(', '.join(detected_slop_all))}</div>",
                 unsafe_allow_html=True,
             )
     else:
@@ -601,30 +660,49 @@ def render_preview_workspace(
         rtl_cls = " post-body-rtl" if is_rtl_text(text) else ""
         above_fold, below_fold = split_at_fold_line(text, platform.hook_fold_chars)
 
+        detected_slop: List[str] = []
         if below_fold and platform.hook_fold_chars:
             fold_label = (
                 f"··· see more ({platform.hook_fold_chars}-char mobile fold)"
                 if platform.id == "linkedin_post"
                 else f"··· more ({platform.hook_fold_chars}-char fold)"
             )
+            above_html, slop_a = render_ai_slop_highlighted_html(
+                above_fold, extra_phrases=banned_phrases
+            )
+            below_html, slop_b = render_ai_slop_highlighted_html(
+                below_fold, extra_phrases=banned_phrases
+            )
+            for s in slop_a + slop_b:
+                if s.lower() not in {x.lower() for x in detected_slop}:
+                    detected_slop.append(s)
             body_html = (
-                f'<p class="post-body{rtl_cls}">{html.escape(above_fold)}</p>'
+                f'<p class="post-body{rtl_cls}">{above_html}</p>'
                 f'<div class="fold-divider">{html.escape(fold_label)}</div>'
-                f'<p class="post-body post-below-fold{rtl_cls}">{html.escape(below_fold)}</p>'
+                f'<p class="post-body post-below-fold{rtl_cls}">{below_html}</p>'
             )
         else:
-            body_html = f'<p class="post-body{rtl_cls}">{html.escape(text)}</p>'
+            full_html, detected_slop = render_ai_slop_highlighted_html(
+                text, extra_phrases=banned_phrases
+            )
+            body_html = f'<p class="post-body{rtl_cls}">{full_html}</p>'
 
         st.markdown(
             f'<div class="post-canvas">'
             f'<div class="studio-meta-row">'
-            f'<span>{html.escape(platform.name)}</span>'
-            f'{_char_badge(text, platform)}'
+            f"<span>{html.escape(platform.name)}</span>"
+            f"{_char_badge(text, platform)}"
             f"</div>"
             f"{body_html}"
             f"</div>",
             unsafe_allow_html=True,
         )
+        if detected_slop:
+            st.markdown(
+                f'<div class="slop-note">AI-slop / cliché phrases highlighted: '
+                f"{html.escape(', '.join(detected_slop))}</div>",
+                unsafe_allow_html=True,
+            )
 
         # Steering Chips Bar (1-click fast surgical adjustments directly below preview)
         st.caption("Quick surgical steering (1 fast pass preserving your core facts)")
@@ -976,19 +1054,125 @@ def render_inspector_panels(
             st.json(evaluator_inputs)
 
 
-def render_saved_results_history(records: List[OptimizationRecord]) -> None:
-    """Filterable, searchable, paginated history browser (exposes ALL saved records, not just 20)."""
-    if not records:
+def render_voice_nudge_banner(
+    nudge: VoiceNudgeStatus,
+    platform: PlatformProfile,
+) -> Optional[str]:
+    """
+    Calm, non-intrusive Auto-Voice Nudge displayed when 5+ new real winners accumulate
+    for the active workspace/platform. Returns 'refresh', 'dismiss', or None.
+    """
+    if not nudge.should_nudge:
+        return None
+    dismiss_key = f"{nudge.workspace_id}:{nudge.platform_id}:{nudge.total_winners}"
+    if dismiss_key in st.session_state.get("nudge_dismissed_keys", []):
+        return None
+
+    with st.container(border=True):
+        c_msg, c_act, c_dis = st.columns([3.5, 1.4, 0.9])
+        with c_msg:
+            st.markdown(
+                f"**Voice update ready:** You have **{nudge.new_winners_since_train}** new "
+                f"real winner(s) for **{platform.short_label}** ({nudge.total_winners} total). "
+                "Refresh your voice profile to lock in your latest edits."
+            )
+        with c_act:
+            if st.button(
+                "Refresh voice profile",
+                type="primary",
+                key=f"voice_nudge_refresh_{nudge.workspace_id}_{nudge.platform_id}",
+                width="stretch",
+            ):
+                return "refresh"
+        with c_dis:
+            if st.button(
+                "Dismiss",
+                key=f"voice_nudge_dismiss_{nudge.workspace_id}_{nudge.platform_id}",
+                width="stretch",
+            ):
+                dismissed = list(st.session_state.get("nudge_dismissed_keys", []))
+                dismissed.append(dismiss_key)
+                st.session_state.nudge_dismissed_keys = dismissed
+                return "dismiss"
+    return None
+
+
+def render_run_outcome_bar(
+    run_id: Optional[int],
+    records: List[OptimizationRecord],
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+) -> None:
+    """Compact 1-click outcome tagging bar for the active previewed run."""
+    if run_id is None:
+        return
+    active_rec = next((r for r in records if r.id == run_id), None)
+    current_tag = active_rec.outcome_tag if active_rec else None
+
+    c_lbl, c_hi, c_wk = st.columns([2.4, 1.3, 1.1])
+    with c_lbl:
+        status_note = (
+            "Tagged: 🔥 High Engagement"
+            if current_tag == OUTCOME_TAG_HIGH
+            else (
+                "Tagged: 👎 Weak"
+                if current_tag == OUTCOME_TAG_WEAK
+                else "Rate real-world outcome to train your voice"
+            )
+        )
+        st.caption(status_note)
+    with c_hi:
+        if st.button(
+            "🔥 High Engagement",
+            key=f"tag_active_high_{run_id}",
+            width="stretch",
+            type="primary" if current_tag == OUTCOME_TAG_HIGH else "secondary",
+        ):
+            update_run_feedback(run_id=run_id, outcome_tag=OUTCOME_TAG_HIGH)
+            st.session_state.optimization_history = load_optimization_history(
+                workspace_id=workspace_id
+            )
+            st.session_state.steer_notice = (
+                "Marked run as 🔥 High Engagement for future voice learning."
+            )
+            st.rerun()
+    with c_wk:
+        if st.button(
+            "👎 Weak",
+            key=f"tag_active_weak_{run_id}",
+            width="stretch",
+            type="primary" if current_tag == OUTCOME_TAG_WEAK else "secondary",
+        ):
+            update_run_feedback(run_id=run_id, outcome_tag=OUTCOME_TAG_WEAK)
+            st.session_state.optimization_history = load_optimization_history(
+                workspace_id=workspace_id
+            )
+            st.session_state.steer_notice = (
+                "Marked run as 👎 Weak (excluded from voice learning)."
+            )
+            st.rerun()
+
+
+def render_saved_results_history(
+    records: List[OptimizationRecord],
+    export_json_str: Optional[str] = None,
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+) -> None:
+    """Filterable, searchable, paginated history browser with real-world outcome tags & published edits."""
+    if not records and not export_json_str:
         return
     st.divider()
     with st.expander(f"Saved winning results ({len(records)})", expanded=False):
-        f_col1, f_col2 = st.columns([2, 1.2])
+        f_col1, f_col2, f_col3 = st.columns([2, 1.2, 1.1])
         with f_col1:
-            query = st.text_input(
-                "Filter saved runs",
-                placeholder="Search by keyword...",
-                key="history_search_query",
-            ).strip().lower()
+            query = (
+                st.text_input(
+                    "Filter saved runs",
+                    placeholder="Search by keyword...",
+                    key="history_search_query",
+                )
+                .strip()
+                .lower()
+            )
         with f_col2:
             platform_opts = ["all"] + sorted(
                 {rec.platform_id or rec.mode for rec in records}
@@ -1001,6 +1185,18 @@ def render_saved_results_history(records: List[OptimizationRecord]) -> None:
                 else get_platform_profile(p).short_label,
                 key="history_platform_filter",
             )
+        with f_col3:
+            if export_json_str:
+                st.write("")
+                st.write("")
+                st.download_button(
+                    "Export JSON",
+                    data=export_json_str,
+                    file_name="post_optimizer_backup.json",
+                    mime="application/json",
+                    key="export_db_json_history_btn",
+                    width="stretch",
+                )
 
         filtered = []
         for rec in records:
@@ -1013,7 +1209,16 @@ def render_saved_results_history(records: List[OptimizationRecord]) -> None:
                     if isinstance(rec.best_output, list)
                     else str(rec.best_output)
                 )
-                if query not in rec.input_text.lower() and query not in out_str.lower():
+                human_str = (
+                    " ".join(rec.human_final_output)
+                    if isinstance(rec.human_final_output, list)
+                    else str(rec.human_final_output or "")
+                )
+                if (
+                    query not in rec.input_text.lower()
+                    and query not in out_str.lower()
+                    and query not in human_str.lower()
+                ):
                     continue
             filtered.append(rec)
 
@@ -1035,14 +1240,24 @@ def render_saved_results_history(records: List[OptimizationRecord]) -> None:
         start_idx = (int(page) - 1) * page_size
         page_items = filtered[start_idx : start_idx + page_size]
 
-        for rec in page_items:
+        for idx_in_page, rec in enumerate(page_items):
             prof = get_platform_profile(rec.platform_id or rec.mode)
-            preview = rec.input_text[:60] + ("..." if len(rec.input_text) > 60 else "")
+            preview = rec.input_text[:60] + (
+                "..." if len(rec.input_text) > 60 else ""
+            )
             tok_str = f" | {rec.total_tokens:,} tok" if rec.total_tokens else ""
             cost_str = f" | ${rec.cost_usd:.4f}" if rec.cost_usd > 0 else ""
             gepa_str = " | Voice" if rec.used_compiled_voice else ""
+            tag_str = (
+                " | 🔥 High"
+                if rec.outcome_tag == OUTCOME_TAG_HIGH
+                else (" | 👎 Weak" if rec.outcome_tag == OUTCOME_TAG_WEAK else "")
+            )
+            edited_str = " | ✏️ Edited" if rec.human_final_output else ""
+            rec_key = rec.id if rec.id is not None else f"row_{start_idx + idx_in_page}"
+
             with st.expander(
-                f"{prof.short_label} | Score {rec.best_score:.2f}{tok_str}{cost_str}{gepa_str} | {rec.timestamp} | {preview}"
+                f"{prof.short_label} | Score {rec.best_score:.2f}{tok_str}{cost_str}{gepa_str}{tag_str}{edited_str} | {rec.timestamp} | {preview}"
             ):
                 st.caption(
                     f"Generator: `{rec.generator_model}` | Evaluator: `{rec.evaluator_model}` | Adapter: `{rec.adapter_used}`"
@@ -1056,9 +1271,179 @@ def render_saved_results_history(records: List[OptimizationRecord]) -> None:
                             rec.best_output, add_numbering=True, item_label=item_prefix
                         ),
                         language=None,
+                        wrap_lines=True,
                     )
                 else:
-                    st.code(rec.best_output, language=None)
+                    st.code(rec.best_output, language=None, wrap_lines=True)
+
+                if rec.id is not None:
+                    t_c1, t_c2, _ = st.columns([1.2, 1.0, 2.5])
+                    with t_c1:
+                        if st.button(
+                            "🔥 High Engagement",
+                            key=f"hist_high_{rec_key}",
+                            width="stretch",
+                        ):
+                            update_run_feedback(
+                                run_id=rec.id, outcome_tag=OUTCOME_TAG_HIGH
+                            )
+                            st.session_state.optimization_history = (
+                                load_optimization_history(workspace_id=workspace_id)
+                            )
+                            st.rerun()
+                    with t_c2:
+                        if st.button(
+                            "👎 Weak",
+                            key=f"hist_weak_{rec_key}",
+                            width="stretch",
+                        ):
+                            update_run_feedback(
+                                run_id=rec.id, outcome_tag=OUTCOME_TAG_WEAK
+                            )
+                            st.session_state.optimization_history = (
+                                load_optimization_history(workspace_id=workspace_id)
+                            )
+                            st.rerun()
+
+                    default_published = (
+                        "\n---\n".join(rec.human_final_output)
+                        if isinstance(rec.human_final_output, list)
+                        else (
+                            str(rec.human_final_output)
+                            if rec.human_final_output
+                            else (
+                                "\n---\n".join(rec.best_output)
+                                if isinstance(rec.best_output, list)
+                                else str(rec.best_output)
+                            )
+                        )
+                    )
+                    published_val = st.text_area(
+                        "Published / manually edited version (trains your real voice)",
+                        value=default_published,
+                        height=110,
+                        key=f"hist_human_edit_{rec_key}",
+                    )
+                    if st.button(
+                        "Save published version",
+                        key=f"hist_save_human_{rec_key}",
+                    ):
+                        cleaned_pub = published_val.strip()
+                        if cleaned_pub:
+                            saved_val: Union[str, List[str]] = (
+                                [
+                                    p.strip()
+                                    for p in cleaned_pub.split("\n---\n")
+                                    if p.strip()
+                                ]
+                                if isinstance(rec.best_output, list)
+                                else cleaned_pub
+                            )
+                            update_run_feedback(
+                                run_id=rec.id, human_final_output=saved_val
+                            )
+                            st.session_state.optimization_history = (
+                                load_optimization_history(workspace_id=workspace_id)
+                            )
+                            st.rerun()
+
+
+def render_fact_vault_tab(
+    workspace: Workspace,
+    facts: List[FactVaultEntry],
+) -> None:
+    """Brand & Fact Vault tab: deterministic factual grounding & banned phrases per workspace."""
+    st.subheader(f"Fact Vault — {workspace.name}")
+    st.markdown(
+        "Store verified product features, pricing, links, DM/contact instructions, audience details, "
+        "and strictly banned phrases. Every generation, steering pass, and Cascade draft for this "
+        "workspace is grounded in these facts and hard-checked by PostValidator."
+    )
+
+    all_banned: List[str] = []
+    for entry in facts:
+        for bp in entry.banned_phrases:
+            if bp.lower() not in {x.lower() for x in all_banned}:
+                all_banned.append(bp)
+
+    st.caption(
+        f"Active grounding: **{len(facts)}** fact entry(s) · **{len(all_banned)}** banned phrase(s) enforced."
+    )
+
+    col_form, col_list = st.columns([1.2, 1.8])
+
+    with col_form:
+        st.markdown("#### Add brand fact or banned phrases")
+        category = st.selectbox(
+            "Category",
+            options=FACT_VAULT_CATEGORIES,
+            key=f"fv_category_{workspace.id}",
+        )
+        content = st.text_area(
+            "Verified facts",
+            placeholder="e.g., Cold brew 20% off every Friday. Order via WhatsApp or DM. Delivery in 48h across Cairo.",
+            height=130,
+            key=f"fv_content_{workspace.id}",
+        )
+        banned_raw = st.text_input(
+            "Banned phrases (comma-separated, optional)",
+            placeholder="e.g., إطلاق العنان, ثورة حقيقية, game-changer, delve",
+            key=f"fv_banned_{workspace.id}",
+        )
+        if st.button(
+            "Save to Fact Vault",
+            type="primary",
+            key=f"fv_save_btn_{workspace.id}",
+            width="stretch",
+        ):
+            parsed_banned = parse_banned_phrases_text(banned_raw)
+            if content.strip() or parsed_banned:
+                upsert_fact(
+                    FactVaultEntry(
+                        workspace_id=workspace.id,
+                        category=category,
+                        content=content.strip(),
+                        banned_phrases=parsed_banned,
+                    )
+                )
+                st.session_state.fact_vault_entries = list_facts(workspace.id)
+                st.rerun()
+            else:
+                st.warning("Enter verified facts or at least one banned phrase before saving.")
+
+    with col_list:
+        st.markdown("#### Saved workspace facts")
+        if not facts:
+            st.info(
+                "No facts saved for this workspace yet. Add product facts or banned phrases on the left."
+            )
+        else:
+            for entry in facts:
+                with st.container(border=True):
+                    c_head, c_del = st.columns([4.5, 0.8])
+                    with c_head:
+                        st.markdown(f"**{entry.category}**")
+                    with c_del:
+                        if entry.id is not None and st.button(
+                            "✕",
+                            key=f"fv_del_{workspace.id}_{entry.id}",
+                            help="Delete entry",
+                        ):
+                            delete_fact(entry.id)
+                            st.session_state.fact_vault_entries = list_facts(
+                                workspace.id
+                            )
+                            st.rerun()
+                    if entry.content:
+                        rtl_cls = "rtl-box" if is_rtl_text(entry.content) else ""
+                        st.markdown(
+                            f'<div class="{rtl_cls}">{html.escape(entry.content)}</div>',
+                            unsafe_allow_html=True,
+                        )
+                    if entry.banned_phrases:
+                        st.caption(
+                            "Banned phrases: " + ", ".join(entry.banned_phrases)
+                        )
 
 
 def render_gepa_trainer_tab(
@@ -1070,6 +1455,9 @@ def render_gepa_trainer_tab(
     persona: PersonaPreset,
     language: str,
     arabic_dialect: str = "professional_modern",
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+    fact_vault_text: str = "",
+    banned_phrases: Optional[List[str]] = None,
 ) -> None:
     """GEPA Voice Profile compiler tab without leaking raw OS filesystem paths."""
     st.subheader("Compile platform voice profiles with dspy.GEPA")
@@ -1104,9 +1492,14 @@ def render_gepa_trainer_tab(
             for rec in st.session_state.optimization_history
             if (rec.platform_id or ("x_thread" if rec.mode == "thread" else "x_single"))
             == target_pid
+            and rec.outcome_tag != OUTCOME_TAG_WEAK
         ]
+        real_winners_count = sum(
+            1 for rec in matching_history if is_real_world_winner(rec)
+        )
         use_history = st.checkbox(
-            f"Include {len(matching_history)} saved {target_prof.short_label} runs from history",
+            f"Include {len(matching_history)} saved {target_prof.short_label} runs "
+            f"({real_winners_count} human-edited / high-engagement winners)",
             value=len(matching_history) > 0,
             key="gepa_use_history",
         )
@@ -1129,6 +1522,7 @@ def render_gepa_trainer_tab(
             language=language,
             arabic_dialect=arabic_dialect,
             style_examples=style_examples,
+            fact_vault_text=fact_vault_text,
         )
         st.caption(
             f"Prepared **{len(dataset)}** training examples (minimum required: {GEPA_MIN_EXAMPLES})."
@@ -1189,17 +1583,50 @@ def render_gepa_trainer_tab(
                         reflection_lm=refl_lm,
                         adapter=adapter,
                         max_metric_calls=budget,
+                        workspace_id=workspace_id,
+                        banned_phrases=banned_phrases,
+                    )
+                    trained_count = max(
+                        profile_info.num_examples + profile_info.val_examples,
+                        real_winners_count,
+                    )
+                    upsert_voice_profile_record(
+                        VoiceProfileRecord(
+                            workspace_id=workspace_id,
+                            platform_id=target_pid,
+                            dialect=arabic_dialect,
+                            strategy="gepa",
+                            artifact_path=profile_info.path,
+                            val_metrics={
+                                "baseline_val_score": profile_info.baseline_val_score,
+                                "best_val_score": profile_info.best_val_score,
+                                "eval_split_label": profile_info.eval_split_label,
+                                "val_examples": profile_info.val_examples,
+                                "candidates_explored": profile_info.candidates_explored,
+                                "budget_calls": profile_info.budget_calls,
+                            },
+                            trained_on_count=trained_count,
+                            updated_at=profile_info.saved_at,
+                        )
                     )
                     score_note = ""
                     if (
                         profile_info.baseline_val_score is not None
                         and profile_info.best_val_score is not None
                     ):
-                        score_note = f" | Train Score: {profile_info.baseline_val_score:.2f} -> **{profile_info.best_val_score:.2f}**"
+                        score_note = (
+                            f" | {profile_info.eval_split_label}: "
+                            f"{profile_info.baseline_val_score:.2f} -> **{profile_info.best_val_score:.2f}**"
+                        )
                     profile_file = Path(profile_info.path).name
                     st.session_state.gepa_last_message = (
-                        f"Compiled & saved `{profile_file}` from {profile_info.num_examples} examples"
-                        f"{score_note} | Usage: **{usage.formatted_summary()}**"
+                        f"Compiled & saved `{profile_file}` ({profile_info.num_examples} train"
+                        + (
+                            f" / {profile_info.val_examples} val"
+                            if profile_info.val_examples > 0
+                            else ""
+                        )
+                        + f"){score_note} | Usage: **{usage.formatted_summary()}**"
                     )
                     st.rerun()
                 except Exception as e:
@@ -1207,17 +1634,22 @@ def render_gepa_trainer_tab(
 
     with col_right:
         st.subheader("Saved profile status")
-        info = cached_get_profile_info(target_pid)
+        info = cached_get_profile_info(target_pid, workspace_id=workspace_id)
         profile_name = Path(info.path).name
         if info.exists:
             st.success(f"Active profile: `{profile_name}`")
             st.write(f"**Saved:** {info.saved_at or 'Unknown'}")
+            split_txt = (
+                f"{info.num_examples} train / {info.val_examples} holdout val"
+                if info.val_examples > 0
+                else f"{info.num_examples} train"
+            )
             st.write(
-                f"**Examples:** {info.num_examples} | **Budget:** {info.budget_calls} calls"
+                f"**Examples:** {split_txt} | **Budget:** {info.budget_calls} calls"
             )
             if info.baseline_val_score is not None and info.best_val_score is not None:
                 st.write(
-                    f"**GEPA Score (train):** {info.baseline_val_score:.2f} -> **{info.best_val_score:.2f}** "
+                    f"**{info.eval_split_label}:** {info.baseline_val_score:.2f} -> **{info.best_val_score:.2f}** "
                     f"({info.candidates_explored} candidates)"
                 )
             st.write(f"**Reflection LM:** `{info.reflection_model}`")
@@ -1225,7 +1657,7 @@ def render_gepa_trainer_tab(
                 with st.expander("Learned instructions", expanded=True):
                     st.code(info.learned_instructions, language=None, wrap_lines=True)
             if st.button("Delete compiled profile", width="stretch"):
-                delete_compiled_profile(target_pid)
+                delete_compiled_profile(target_pid, workspace_id=workspace_id)
                 st.session_state.gepa_last_message = f"Deleted `{profile_name}`."
                 st.rerun()
         else:

@@ -10,6 +10,7 @@ import dspy
 from post_optimizer.constants import TWEET_MAX_LENGTH
 from post_optimizer.helpers import (
     clean_tweet_text,
+    find_banned_phrases,
     has_ai_preamble,
     strip_leading_numbering,
     tweet_effective_length,
@@ -26,6 +27,7 @@ class PostValidator:
         platform: PlatformProfile,
         custom_max_chars: Optional[int] = None,
         strip_numbering: bool = False,
+        banned_phrases: Optional[Sequence[str]] = None,
     ) -> ValidationResult:
         max_chars = (
             custom_max_chars if custom_max_chars is not None else platform.max_chars
@@ -50,6 +52,12 @@ class PostValidator:
         if has_ai_preamble(cleaned):
             errors.append(
                 "Contains AI preamble phrase; emit ONLY the post text with no intro label."
+            )
+
+        matched_banned = find_banned_phrases(cleaned, banned_phrases)
+        if matched_banned:
+            errors.append(
+                f"Contains banned phrase(s) from Fact Vault: {', '.join(matched_banned)}; remove them completely."
             )
 
         eff_len = tweet_effective_length(
@@ -82,6 +90,7 @@ class PostValidator:
         platform: PlatformProfile,
         expected_count: Optional[int] = None,
         custom_max_chars: Optional[int] = None,
+        banned_phrases: Optional[Sequence[str]] = None,
     ) -> ValidationResult:
         max_chars = (
             custom_max_chars if custom_max_chars is not None else platform.max_chars
@@ -115,6 +124,7 @@ class PostValidator:
                 platform=platform,
                 custom_max_chars=max_chars,
                 strip_numbering=True,
+                banned_phrases=banned_phrases,
             )
             max_seen = max(max_seen, res.effective_length)
             for err in res.errors:
@@ -133,6 +143,7 @@ def make_single_post_reward(
     max_chars: int = TWEET_MAX_LENGTH,
     counts_urls_as_23: bool = True,
     hook_fold_chars: Optional[int] = None,
+    banned_phrases: Optional[Sequence[str]] = None,
 ) -> Callable[[dict, dspy.Prediction], float]:
     """Unified platform-aware reward function (used by GEPA feedback metric)."""
 
@@ -143,6 +154,8 @@ def make_single_post_reward(
             return 0.0
         if has_ai_preamble(text):
             return 0.1
+        if find_banned_phrases(text, banned_phrases):
+            return 0.05
         eff_len = tweet_effective_length(text, counts_urls_as_23=counts_urls_as_23)
         if eff_len > max_chars:
             overflow_ratio = min(1.0, (eff_len - max_chars) / max(1, max_chars))

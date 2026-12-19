@@ -27,8 +27,16 @@ from post_optimizer.constants import (
     DEFAULT_THREAD_LENGTH,
     DEFAULT_USE_CACHE,
     DEFAULT_USE_COMPILED_VOICE,
+    DEFAULT_VOICE_STRATEGY,
+    DEFAULT_WORKSPACE_ID,
 )
-from post_optimizer.models import CategoryConfig, OptimizationRecord, TokenUsage
+from post_optimizer.models import (
+    CategoryConfig,
+    FactVaultEntry,
+    OptimizationRecord,
+    TokenUsage,
+    Workspace,
+)
 from post_optimizer.platforms import get_platform_profile
 
 
@@ -36,6 +44,8 @@ class SessionStateManager:
     """Manages Streamlit session state initialization and updates."""
 
     STATE_DEFAULTS: Dict[str, Any] = {
+        "active_workspace_id": DEFAULT_WORKSPACE_ID,
+        "fact_vault_entries": [],
         "platform_id": DEFAULT_PLATFORM_ID,
         "active_platforms": list(DEFAULT_ACTIVE_PLATFORMS),
         "persona_id": DEFAULT_PERSONA_ID,
@@ -43,6 +53,8 @@ class SessionStateManager:
         "arabic_dialect": DEFAULT_ARABIC_DIALECT,
         "studio_mode": DEFAULT_STUDIO_MODE,
         "optimization_strategy": DEFAULT_OPTIMIZATION_STRATEGY,
+        "voice_strategy": DEFAULT_VOICE_STRATEGY,
+        "nudge_dismissed_keys": [],
         "polish_draft": False,
         "platform_categories": {},
         "best_content": "",
@@ -79,6 +91,7 @@ class SessionStateManager:
         "evaluator_inputs": {},
         "input_history": [],
         "optimization_history": [],
+        "current_run_id": None,
         "optimizing_text": "",
         "main_text_input": "",
         "_pending_input": None,
@@ -100,6 +113,7 @@ class SessionStateManager:
         input_history: List[str],
         optimization_history: List[OptimizationRecord],
         settings: Dict[str, Any],
+        fact_vault_entries: List[FactVaultEntry] | None = None,
     ) -> None:
         if "platform_categories" not in st.session_state:
             st.session_state.platform_categories = copy.deepcopy(platform_categories)
@@ -107,8 +121,11 @@ class SessionStateManager:
             st.session_state.input_history = list(input_history)
         if "optimization_history" not in st.session_state:
             st.session_state.optimization_history = list(optimization_history)
+        if "fact_vault_entries" not in st.session_state:
+            st.session_state.fact_vault_entries = list(fact_vault_entries or [])
 
         setting_keys = [
+            ("active_workspace_id", DEFAULT_WORKSPACE_ID),
             ("selected_model", DEFAULT_MODEL),
             (
                 "evaluator_model",
@@ -129,8 +146,14 @@ class SessionStateManager:
             ("arabic_dialect", DEFAULT_ARABIC_DIALECT),
             ("studio_mode", DEFAULT_STUDIO_MODE),
             ("optimization_strategy", DEFAULT_OPTIMIZATION_STRATEGY),
+            ("voice_strategy", DEFAULT_VOICE_STRATEGY),
         ]
-        skip_keys = {"platform_categories", "input_history", "optimization_history"}
+        skip_keys = {
+            "platform_categories",
+            "input_history",
+            "optimization_history",
+            "fact_vault_entries",
+        }
         for key, fallback in setting_keys:
             skip_keys.add(key)
             if key not in st.session_state:
@@ -139,6 +162,31 @@ class SessionStateManager:
         for key, default_value in cls.STATE_DEFAULTS.items():
             if key not in st.session_state and key not in skip_keys:
                 st.session_state[key] = copy.deepcopy(default_value)
+
+    @classmethod
+    def apply_workspace_switch(
+        cls,
+        workspace: Workspace,
+        platform_categories: Dict[str, List[CategoryConfig]],
+        input_history: List[str],
+        optimization_history: List[OptimizationRecord],
+        fact_vault_entries: List[FactVaultEntry],
+    ) -> None:
+        """Swap isolated workspace state cleanly when switching brands/clients."""
+        active_plats = list(workspace.active_platforms or DEFAULT_ACTIVE_PLATFORMS)
+        current_pid = st.session_state.get("platform_id", DEFAULT_PLATFORM_ID)
+        next_pid = current_pid if current_pid in active_plats else active_plats[0]
+
+        st.session_state.active_workspace_id = workspace.id
+        st.session_state.active_platforms = active_plats
+        st.session_state.platform_id = next_pid
+        st.session_state.persona_id = workspace.default_persona
+        st.session_state.arabic_dialect = workspace.default_dialect
+        st.session_state.platform_categories = copy.deepcopy(platform_categories)
+        st.session_state.input_history = list(input_history)
+        st.session_state.optimization_history = list(optimization_history)
+        st.session_state.fact_vault_entries = list(fact_vault_entries)
+        cls.reset_optimization_state()
 
     @classmethod
     def reset_optimization_state(cls) -> None:
@@ -159,6 +207,7 @@ class SessionStateManager:
         st.session_state.route_recommendation = None
         st.session_state.cascade_drafts = []
         st.session_state.cascade_usage = TokenUsage()
+        st.session_state.current_run_id = None
         st.session_state.generator_inputs = {}
         st.session_state.evaluator_inputs = {}
         st.session_state.editing_anchor = False

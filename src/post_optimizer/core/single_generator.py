@@ -87,6 +87,7 @@ class TweetGeneratorModule(dspy.Module):
         failed_attempts: Optional[List[FailedAttempt]] = None,
         style_examples: Optional[List[str]] = None,
         platform_context: str = "",
+        banned_phrases: Optional[Sequence[str]] = None,
         on_stream_chunk: Optional[Callable[[str], None]] = None,
         enable_streaming: bool = False,
     ) -> str:
@@ -138,7 +139,9 @@ class TweetGeneratorModule(dspy.Module):
 
                 self.last_usage = self.last_usage + extract_prediction_usage(pred)
                 post = clean_tweet_text(str(getattr(pred, "improved_tweet", "")))
-                val = PostValidator.validate_single(post, platform=self.platform)
+                val = PostValidator.validate_single(
+                    post, platform=self.platform, banned_phrases=banned_phrases
+                )
                 last_validation = val
 
                 if val.is_valid and not val.warnings:

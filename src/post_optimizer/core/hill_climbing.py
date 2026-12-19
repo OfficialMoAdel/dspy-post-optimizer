@@ -90,6 +90,7 @@ class HillClimbingOptimizer:
         run_seed: int = 0,
         enable_streaming: bool = True,
         polish_draft: bool = False,
+        banned_phrases: Optional[Sequence[str]] = None,
         pricing_map: Optional[Dict[str, ModelPricing]] = None,
         on_status: Optional[Callable[[str], None]] = None,
         on_stream_chunk: Optional[Callable[[str], None]] = None,
@@ -109,6 +110,7 @@ class HillClimbingOptimizer:
         self.run_seed = run_seed
         self.enable_streaming = enable_streaming
         self.polish_draft = polish_draft
+        self.banned_phrases = list(banned_phrases) if banned_phrases else []
         self.pricing_map = pricing_map
         self.on_status = on_status
         self.on_stream_chunk = on_stream_chunk
@@ -221,6 +223,7 @@ class HillClimbingOptimizer:
                         counts_urls_as_23=self.platform.counts_urls_as_23,
                         platform=self.platform,
                         strip_numbering=False,
+                        banned_phrases=self.banned_phrases,
                     )
                     fb_usage = self.angle_explorer.last_usage
                 else:
@@ -235,6 +238,7 @@ class HillClimbingOptimizer:
                         failed_attempts=[],
                         style_examples=self.style_examples,
                         platform_context=self.platform_context,
+                        banned_phrases=self.banned_phrases,
                         on_stream_chunk=self.on_stream_chunk,
                         enable_streaming=self.enable_streaming,
                     )
@@ -243,7 +247,11 @@ class HillClimbingOptimizer:
             gen_usage = collect_lm_history_usage(
                 snap, step_lm, fallback_usage=fb_usage, pricing_map=self.pricing_map
             )
-            first_val = PostValidator.validate_single(first_post, platform=self.platform)
+            first_val = PostValidator.validate_single(
+                first_post,
+                platform=self.platform,
+                banned_phrases=self.banned_phrases,
+            )
             if not first_val.is_valid:
                 raise RuntimeError(
                     f"Initial draft failed platform constraints: {first_val.feedback_line()}"
@@ -318,6 +326,7 @@ class HillClimbingOptimizer:
                             counts_urls_as_23=self.platform.counts_urls_as_23,
                             platform=self.platform,
                             strip_numbering=False,
+                            banned_phrases=self.banned_phrases,
                         )
                         fb_usage = self.angle_explorer.last_usage
                     else:
@@ -332,6 +341,7 @@ class HillClimbingOptimizer:
                             failed_attempts=recent_failures,
                             style_examples=self.style_examples,
                             platform_context=self.platform_context,
+                            banned_phrases=self.banned_phrases,
                             on_stream_chunk=self.on_stream_chunk,
                             enable_streaming=self.enable_streaming,
                         )
@@ -343,7 +353,9 @@ class HillClimbingOptimizer:
 
                 # Hard PostValidator gate before scoring or promoting candidate
                 cand_val = PostValidator.validate_single(
-                    candidate_post, platform=self.platform
+                    candidate_post,
+                    platform=self.platform,
+                    banned_phrases=self.banned_phrases,
                 )
                 if not cand_val.is_valid:
                     raise ValueError(
@@ -453,6 +465,7 @@ class SurgicalThreadOptimizer:
         run_seed: int = 0,
         reserve_numbering: bool = True,
         enable_streaming: bool = True,
+        banned_phrases: Optional[Sequence[str]] = None,
         pricing_map: Optional[Dict[str, ModelPricing]] = None,
         on_status: Optional[Callable[[str], None]] = None,
         on_stream_chunk: Optional[Callable[[str], None]] = None,
@@ -478,6 +491,7 @@ class SurgicalThreadOptimizer:
             base_max_chars=self.platform.max_chars,
         )
         self.enable_streaming = enable_streaming
+        self.banned_phrases = list(banned_phrases) if banned_phrases else []
         self.pricing_map = pricing_map
         self.on_status = on_status
         self.on_stream_chunk = on_stream_chunk
@@ -574,6 +588,7 @@ class SurgicalThreadOptimizer:
                 max_chars=self.max_chars,
                 style_examples=self.style_examples,
                 platform_context=self.platform_context,
+                banned_phrases=self.banned_phrases,
             )
 
             if self.angle_explorer is not None and best_thread:
@@ -595,6 +610,7 @@ class SurgicalThreadOptimizer:
                         counts_urls_as_23=self.platform.counts_urls_as_23,
                         platform=self.platform,
                         strip_numbering=True,
+                        banned_phrases=self.banned_phrases,
                     )
                     if strong_hook:
                         hook_val = PostValidator.validate_single(
@@ -602,6 +618,7 @@ class SurgicalThreadOptimizer:
                             platform=self.platform,
                             custom_max_chars=self.max_chars,
                             strip_numbering=True,
+                            banned_phrases=self.banned_phrases,
                         )
                         if hook_val.is_valid:
                             best_thread[0] = strong_hook
@@ -724,6 +741,7 @@ class SurgicalThreadOptimizer:
                         style_examples=self.style_examples,
                         platform_context=self.platform_context,
                         max_chars=self.max_chars,
+                        banned_phrases=self.banned_phrases,
                         on_stream_chunk=self.on_stream_chunk,
                         enable_streaming=self.enable_streaming,
                     )
@@ -740,6 +758,7 @@ class SurgicalThreadOptimizer:
                     platform=self.platform,
                     custom_max_chars=self.max_chars,
                     strip_numbering=True,
+                    banned_phrases=self.banned_phrases,
                 )
                 if not slot_val.is_valid:
                     raise ValueError(

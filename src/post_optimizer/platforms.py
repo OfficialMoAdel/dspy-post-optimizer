@@ -443,8 +443,9 @@ def build_platform_context_note(
     persona: PersonaPreset,
     language: str = "auto",
     arabic_dialect: str = DEFAULT_ARABIC_DIALECT,
+    fact_vault_text: str = "",
 ) -> str:
-    """Build concise platform + persona + language + Arabic dialect guidance injected into prompt context."""
+    """Build concise platform + persona + language + dialect + Fact Vault guidance injected into prompt context."""
     dialect = get_arabic_dialect_preset(arabic_dialect)
     if language == "ar":
         lang_rule = (
@@ -476,4 +477,7 @@ def build_platform_context_note(
         f"Voice Persona ({persona.label}): {persona.voice_guidance} {persona.cta_style}"
     )
     lines.append(lang_rule)
+    if fact_vault_text and fact_vault_text.strip():
+        lines.append("")
+        lines.append(fact_vault_text.strip())
     return "\n".join(lines)
