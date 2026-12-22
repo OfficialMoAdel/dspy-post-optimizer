@@ -25,6 +25,7 @@ from post_optimizer.constants import (
     DEFAULT_ARABIC_DIALECT,
     DEFAULT_OPTIMIZATION_STRATEGY,
     DEFAULT_PERSONA_ID,
+    DEFAULT_REGISTER_PACK_ID,
     DEFAULT_STUDIO_MODE,
     DEFAULT_VOICE_STRATEGY,
     DEFAULT_WORKSPACE_ID,
@@ -39,6 +40,7 @@ from post_optimizer.models import (
     CascadeOutputRecord,
     CategoryConfig,
     FactVaultEntry,
+    GlossaryEntry,
     OptimizationRecord,
     VoiceProfileRecord,
     Workspace,
@@ -49,7 +51,7 @@ from post_optimizer.storage import StorageError, get_default_settings
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -63,6 +65,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
     active_platforms_json TEXT NOT NULL,
     default_persona TEXT NOT NULL,
     default_dialect TEXT NOT NULL,
+    default_register_pack TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 
@@ -72,6 +75,17 @@ CREATE TABLE IF NOT EXISTS fact_vault (
     category TEXT NOT NULL,
     content TEXT NOT NULL,
     banned_phrases_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS glossary_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    source TEXT NOT NULL,
+    target TEXT NOT NULL,
+    variants_json TEXT NOT NULL DEFAULT '[]',
+    kind TEXT NOT NULL DEFAULT 'prefer_arabic',
+    priority INTEGER NOT NULL DEFAULT 70,
     updated_at TEXT NOT NULL
 );
 
@@ -135,6 +149,8 @@ CREATE INDEX IF NOT EXISTS idx_runs_workspace_created
     ON runs (workspace_id, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_fact_vault_workspace
     ON fact_vault (workspace_id);
+CREATE INDEX IF NOT EXISTS idx_glossary_workspace
+    ON glossary_entries (workspace_id);
 CREATE INDEX IF NOT EXISTS idx_cascade_outputs_run
     ON cascade_outputs (run_id);
 CREATE INDEX IF NOT EXISTS idx_voice_profiles_lookup
@@ -242,8 +258,16 @@ class Database:
     def init_schema(self) -> None:
         with self.transaction() as conn:
             conn.executescript(_SCHEMA_SQL)
+            # Backwards-compatible online migration for existing v2 SQLite DBs
+            ws_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(workspaces);").fetchall()
+            }
+            if "default_register_pack" not in ws_cols:
+                conn.execute(
+                    "ALTER TABLE workspaces ADD COLUMN default_register_pack TEXT NOT NULL DEFAULT '';"
+                )
             conn.execute(
-                "INSERT OR IGNORE INTO schema_meta (key, value) VALUES (?, ?)",
+                "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, ?)",
                 ("schema_version", SCHEMA_VERSION),
             )
             self._ensure_default_workspace_conn(conn)
@@ -252,8 +276,8 @@ class Database:
         conn.execute(
             """
             INSERT OR IGNORE INTO workspaces
-                (id, name, active_platforms_json, default_persona, default_dialect, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (id, name, active_platforms_json, default_persona, default_dialect, default_register_pack, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 DEFAULT_WORKSPACE_ID,
@@ -261,6 +285,7 @@ class Database:
                 json.dumps(list(DEFAULT_ACTIVE_PLATFORMS), ensure_ascii=False),
                 DEFAULT_PERSONA_ID,
                 DEFAULT_ARABIC_DIALECT,
+                DEFAULT_REGISTER_PACK_ID,
                 _now_str(),
             ),
         )
@@ -301,6 +326,7 @@ class Database:
                 active_platforms=json.loads(row["active_platforms_json"]),
                 default_persona=row["default_persona"],
                 default_dialect=row["default_dialect"],
+                default_register_pack=str(row["default_register_pack"] or ""),
                 created_at=row["created_at"],
             )
             for row in rows
@@ -319,23 +345,26 @@ class Database:
             active_platforms=json.loads(row["active_platforms_json"]),
             default_persona=row["default_persona"],
             default_dialect=row["default_dialect"],
+            default_register_pack=str(row["default_register_pack"] or ""),
             created_at=row["created_at"],
         )
 
     def upsert_workspace(self, workspace: Workspace) -> Workspace:
         created_at = workspace.created_at or _now_str()
         active_platforms = workspace.active_platforms or list(DEFAULT_ACTIVE_PLATFORMS)
+        pack_id = (workspace.default_register_pack or "").strip()
         with self.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO workspaces
-                    (id, name, active_platforms_json, default_persona, default_dialect, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (id, name, active_platforms_json, default_persona, default_dialect, default_register_pack, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
                     active_platforms_json = excluded.active_platforms_json,
                     default_persona = excluded.default_persona,
-                    default_dialect = excluded.default_dialect
+                    default_dialect = excluded.default_dialect,
+                    default_register_pack = excluded.default_register_pack
                 """,
                 (
                     workspace.id,
@@ -343,11 +372,16 @@ class Database:
                     json.dumps(active_platforms, ensure_ascii=False),
                     workspace.default_persona,
                     workspace.default_dialect,
+                    pack_id,
                     created_at,
                 ),
             )
         return workspace.model_copy(
-            update={"active_platforms": active_platforms, "created_at": created_at}
+            update={
+                "active_platforms": active_platforms,
+                "default_register_pack": pack_id,
+                "created_at": created_at,
+            }
         )
 
     def delete_workspace(self, workspace_id: str) -> bool:
@@ -415,6 +449,93 @@ class Database:
     def delete_fact(self, fact_id: int) -> bool:
         with self.transaction() as conn:
             cur = conn.execute("DELETE FROM fact_vault WHERE id = ?", (fact_id,))
+            return cur.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Preferred Glossary (Phase 4)
+    # ------------------------------------------------------------------
+
+    def list_glossary(
+        self, workspace_id: str = DEFAULT_WORKSPACE_ID
+    ) -> List[GlossaryEntry]:
+        with self.transaction() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM glossary_entries
+                WHERE workspace_id = ?
+                ORDER BY priority DESC, LOWER(source) ASC, id ASC
+                """,
+                (workspace_id,),
+            ).fetchall()
+        return [
+            GlossaryEntry(
+                id=int(row["id"]),
+                workspace_id=row["workspace_id"],
+                source=row["source"],
+                target=row["target"],
+                variants=json.loads(row["variants_json"] or "[]"),
+                kind=row["kind"],
+                priority=int(row["priority"] or 70),
+                updated_at=row["updated_at"],
+            )
+            for row in rows
+        ]
+
+    def upsert_glossary_entry(self, entry: GlossaryEntry) -> GlossaryEntry:
+        now = _now_str()
+        variants_json = json.dumps(list(entry.variants or []), ensure_ascii=False)
+        with self.transaction() as conn:
+            if entry.id is not None:
+                conn.execute(
+                    """
+                    UPDATE glossary_entries
+                    SET source = ?, target = ?, variants_json = ?, kind = ?, priority = ?, updated_at = ?
+                    WHERE id = ? AND workspace_id = ?
+                    """,
+                    (
+                        entry.source.strip(),
+                        entry.target.strip(),
+                        variants_json,
+                        entry.kind,
+                        int(entry.priority),
+                        now,
+                        entry.id,
+                        entry.workspace_id,
+                    ),
+                )
+                entry_id = entry.id
+            else:
+                cur = conn.execute(
+                    """
+                    INSERT INTO glossary_entries
+                        (workspace_id, source, target, variants_json, kind, priority, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        entry.workspace_id,
+                        entry.source.strip(),
+                        entry.target.strip(),
+                        variants_json,
+                        entry.kind,
+                        int(entry.priority),
+                        now,
+                    ),
+                )
+                entry_id = int(cur.lastrowid or 0)
+        return entry.model_copy(
+            update={
+                "id": entry_id,
+                "source": entry.source.strip(),
+                "target": entry.target.strip(),
+                "updated_at": now,
+            }
+        )
+
+    def delete_glossary_entry(self, entry_id: int) -> bool:
+        with self.transaction() as conn:
+            cur = conn.execute(
+                "DELETE FROM glossary_entries WHERE id = ?", (entry_id,)
+            )
             return cur.rowcount > 0
 
     # ------------------------------------------------------------------
@@ -904,6 +1025,7 @@ class Database:
                     "active_platforms": json.loads(r["active_platforms_json"]),
                     "default_persona": r["default_persona"],
                     "default_dialect": r["default_dialect"],
+                    "default_register_pack": str(r["default_register_pack"] or ""),
                     "created_at": r["created_at"],
                 }
                 for r in conn.execute("SELECT * FROM workspaces ORDER BY created_at ASC").fetchall()
@@ -918,6 +1040,19 @@ class Database:
                     "updated_at": r["updated_at"],
                 }
                 for r in conn.execute("SELECT * FROM fact_vault ORDER BY id ASC").fetchall()
+            ]
+            glossary_entries = [
+                {
+                    "id": int(r["id"]),
+                    "workspace_id": r["workspace_id"],
+                    "source": r["source"],
+                    "target": r["target"],
+                    "variants": json.loads(r["variants_json"] or "[]"),
+                    "kind": r["kind"],
+                    "priority": int(r["priority"] or 70),
+                    "updated_at": r["updated_at"],
+                }
+                for r in conn.execute("SELECT * FROM glossary_entries ORDER BY priority DESC, id ASC").fetchall()
             ]
             platform_rubrics = [
                 {
@@ -974,6 +1109,7 @@ class Database:
             "schema_version": SCHEMA_VERSION,
             "workspaces": workspaces,
             "fact_vault": fact_vault,
+            "glossary_entries": glossary_entries,
             "platform_rubrics": platform_rubrics,
             "runs": runs,
             "cascade_outputs": cascade_outputs,

@@ -13,7 +13,7 @@ from streamlit.testing.v1 import AppTest
 
 from post_optimizer import utils
 from post_optimizer.constants import DATA_DIR, DEFAULT_WORKSPACE_ID
-from post_optimizer.db import Database
+from post_optimizer.db import SCHEMA_VERSION, Database
 from post_optimizer.migrations import ensure_migrated, migrate_json_to_sqlite
 from post_optimizer.models import (
     CascadeDraft,
@@ -250,7 +250,7 @@ def test_sqlite_crud_cascade_and_portable_json_export(tmp_path: Path) -> None:
 
     # Full portable JSON export contains every table cleanly
     exported = json.loads(db.export_all_to_json())
-    assert exported["schema_version"] == "2"
+    assert exported["schema_version"] == SCHEMA_VERSION
     assert len(exported["workspaces"]) == 2
     assert len(exported["fact_vault"]) == 1
     assert len(exported["runs"]) == 1

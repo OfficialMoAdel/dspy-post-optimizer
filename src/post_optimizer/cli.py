@@ -5,6 +5,8 @@ Invoke via `post-optimizer <command>` or `python -m post_optimizer.cli <command>
 Commands:
 - workspaces list | create
 - facts list | add
+- packs list
+- glossary list | add
 - validate
 - ingest
 - generate
@@ -25,20 +27,25 @@ from post_optimizer import __version__
 from post_optimizer.constants import (
     DEFAULT_ARABIC_DIALECT,
     DEFAULT_PERSONA_ID,
+    DEFAULT_REGISTER_PACK_ID,
     DEFAULT_WORKSPACE_ID,
     FACT_VAULT_CATEGORIES,
+    GLOSSARY_KINDS,
 )
 from post_optimizer.helpers import format_thread_for_export, parse_banned_phrases_text
 from post_optimizer.platforms import PLATFORM_PROFILES, get_platform_profile
 from post_optimizer.service import (
     add_fact_payload,
+    add_glossary_entry_payload,
     cascade_repurpose_payload,
     create_workspace_payload,
     export_all_payload,
     generate_campaign_payload,
     generate_post_payload,
     get_fact_vault_payload,
+    get_glossary_payload,
     ingest_source_payload,
+    list_register_packs_payload,
     list_workspaces_payload,
     validate_post_payload,
 )
@@ -89,9 +96,14 @@ def _cmd_workspaces(args: argparse.Namespace) -> int:
         else:
             for ws in payload["workspaces"]:
                 plats = ", ".join(ws["active_platforms"])
+                pack_part = (
+                    f" | pack={ws['default_register_pack']}"
+                    if ws.get("default_register_pack")
+                    else ""
+                )
                 print(
                     f"- {ws['id']} ({ws['name']}) | persona={ws['default_persona']} "
-                    f"| dialect={ws['default_dialect']} | platforms=[{plats}]"
+                    f"| dialect={ws['default_dialect']}{pack_part} | platforms=[{plats}]"
                 )
         return 0
 
@@ -106,11 +118,85 @@ def _cmd_workspaces(args: argparse.Namespace) -> int:
             active_platforms=platforms,
             default_persona=args.persona,
             default_dialect=args.dialect,
+            default_register_pack=args.pack or DEFAULT_REGISTER_PACK_ID,
         )
         if args.json:
             _print_json(created)
         else:
-            print(f"Created workspace '{created['name']}' (id={created['id']}).")
+            pack_note = (
+                f", pack={created['default_register_pack']}"
+                if created.get("default_register_pack")
+                else ""
+            )
+            print(f"Created workspace '{created['name']}' (id={created['id']}{pack_note}).")
+        return 0
+
+    return 2
+
+
+def _cmd_packs(args: argparse.Namespace) -> int:
+    if args.packs_action == "list":
+        payload = list_register_packs_payload()
+        if args.json:
+            _print_json(payload)
+        else:
+            print(f"Register Packs ({payload['count']}):")
+            for pack in payload["register_packs"]:
+                print(
+                    f"- {pack['id']} ({pack['name']}) | dialect={pack['dialect']} "
+                    f"| warmth={pack['warmth_level']} | seeds={pack['seed_corpus_count']} "
+                    f"| glossary={pack['glossary_count']}"
+                )
+        return 0
+    return 2
+
+
+def _cmd_glossary(args: argparse.Namespace) -> int:
+    if args.glossary_action == "list":
+        payload = get_glossary_payload(
+            workspace_id=args.workspace,
+            register_pack_id=args.pack,
+            query_text=args.match,
+        )
+        if args.json:
+            _print_json(payload)
+        else:
+            entries = (
+                payload["matched_entries"]
+                if args.match
+                else payload["merged_entries"]
+            )
+            header = (
+                f"Matched Glossary ({len(entries)})"
+                if args.match
+                else f"Merged Glossary ({len(entries)} total, {payload['workspace_entries_count']} workspace overrides)"
+            )
+            print(f"{header} — Workspace '{payload['workspace_name']}'")
+            for entry in entries:
+                variants = ", ".join(entry.get("variants") or [])
+                v_note = f" [variants: {variants}]" if variants else ""
+                print(
+                    f"- [{entry['priority']}] ({entry['kind']}) {entry['source']} -> {entry['target']}{v_note}"
+                )
+        return 0
+
+    if args.glossary_action == "add":
+        variants = parse_banned_phrases_text(args.variants) if args.variants else []
+        saved = add_glossary_entry_payload(
+            source=args.source,
+            target=args.target,
+            workspace_id=args.workspace,
+            variants=variants,
+            kind=args.kind,
+            priority=args.priority,
+        )
+        if args.json:
+            _print_json(saved)
+        else:
+            print(
+                f"Saved glossary entry #{saved['id']} ({saved['kind']}, priority={saved['priority']}): "
+                f"{saved['source']} -> {saved['target']} (workspace={saved['workspace_id']})."
+            )
         return 0
 
     return 2
@@ -233,6 +319,7 @@ def _cmd_generate(args: argparse.Namespace) -> int:
             persona_id=args.persona,
             language=args.language,
             arabic_dialect=args.dialect,
+            register_pack_id=args.pack,
             strategy=args.strategy,
             voice_strategy=args.voice_strategy,
             polish_draft=args.polish_draft,
@@ -283,6 +370,7 @@ def _cmd_campaign(args: argparse.Namespace) -> int:
             persona_id=args.persona,
             language=args.language,
             arabic_dialect=args.dialect,
+            register_pack_id=args.pack,
             voice_strategy=args.voice_strategy,
             target_parts=args.parts,
             model=args.model,
@@ -326,6 +414,7 @@ def _cmd_cascade(args: argparse.Namespace) -> int:
             persona_id=args.persona,
             language=args.language,
             arabic_dialect=args.dialect,
+            register_pack_id=args.pack,
             target_parts=args.parts,
             model=args.model,
             adapter_key=args.adapter,
@@ -398,8 +487,44 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ws_create.add_argument("--persona", default=DEFAULT_PERSONA_ID)
     ws_create.add_argument("--dialect", default=DEFAULT_ARABIC_DIALECT)
+    ws_create.add_argument(
+        "--pack",
+        default=DEFAULT_REGISTER_PACK_ID,
+        help="Default Register Pack ID (e.g. egyptian_tech_builder, egyptian_business_brand)",
+    )
     ws_create.add_argument("--json", action="store_true")
     ws_p.set_defaults(func=_cmd_workspaces)
+
+    # packs
+    pk_p = sub.add_parser("packs", help="Inspect available Register & Dialect Packs")
+    pk_sub = pk_p.add_subparsers(dest="packs_action", required=True)
+    pk_list = pk_sub.add_parser("list", help="List available Register Packs")
+    pk_list.add_argument("--json", action="store_true")
+    pk_p.set_defaults(func=_cmd_packs)
+
+    # glossary
+    gl_p = sub.add_parser(
+        "glossary", help="Manage workspace Preferred Glossary & code-switching terms"
+    )
+    gl_sub = gl_p.add_subparsers(dest="glossary_action", required=True)
+    gl_list = gl_sub.add_parser("list", help="List or test-match glossary entries")
+    gl_list.add_argument("--workspace", default=DEFAULT_WORKSPACE_ID)
+    gl_list.add_argument("--pack", default=None, help="Optional Register Pack ID to merge")
+    gl_list.add_argument(
+        "--match",
+        default=None,
+        help="Optional sample query text to inspect top-5 conditional matches",
+    )
+    gl_list.add_argument("--json", action="store_true")
+    gl_add = gl_sub.add_parser("add", help="Add a workspace Preferred Glossary entry")
+    gl_add.add_argument("--workspace", default=DEFAULT_WORKSPACE_ID)
+    gl_add.add_argument("--source", required=True, help="Source term or phrase")
+    gl_add.add_argument("--target", required=True, help="Preferred output term")
+    gl_add.add_argument("--variants", default="", help="Comma-separated variants")
+    gl_add.add_argument("--kind", default="prefer_arabic", choices=GLOSSARY_KINDS)
+    gl_add.add_argument("--priority", type=int, default=75)
+    gl_add.add_argument("--json", action="store_true")
+    gl_p.set_defaults(func=_cmd_glossary)
 
     # facts
     f_p = sub.add_parser("facts", help="Manage workspace Fact Vault entries")
@@ -462,6 +587,7 @@ def build_parser() -> argparse.ArgumentParser:
     g_p.add_argument("--persona", default=None)
     g_p.add_argument("--language", default=None, choices=["auto", "en", "ar"])
     g_p.add_argument("--dialect", default=None)
+    g_p.add_argument("--pack", default=None, help="Register Pack ID (or 'off')")
     g_p.add_argument(
         "--strategy",
         default="pairwise",
@@ -498,6 +624,7 @@ def build_parser() -> argparse.ArgumentParser:
     c_p.add_argument("--persona", default=None)
     c_p.add_argument("--language", default=None, choices=["auto", "en", "ar"])
     c_p.add_argument("--dialect", default=None)
+    c_p.add_argument("--pack", default=None, help="Register Pack ID (or 'off')")
     c_p.add_argument("--voice-strategy", default=None)
     c_p.add_argument("--parts", type=int, default=5)
     c_p.add_argument("--model", default=None)
@@ -527,6 +654,7 @@ def build_parser() -> argparse.ArgumentParser:
     cas_p.add_argument("--persona", default=None)
     cas_p.add_argument("--language", default=None, choices=["auto", "en", "ar"])
     cas_p.add_argument("--dialect", default=None)
+    cas_p.add_argument("--pack", default=None, help="Register Pack ID (or 'off')")
     cas_p.add_argument("--parts", type=int, default=5)
     cas_p.add_argument("--model", default=None)
     cas_p.add_argument("--adapter", default=None)

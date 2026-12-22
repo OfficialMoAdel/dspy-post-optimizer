@@ -18,6 +18,7 @@ from dotenv import load_dotenv
 
 from post_optimizer.constants import (
     DEFAULT_ACTIVE_PLATFORMS,
+    DEFAULT_REGISTER_PACK_ID,
     DEFAULT_VOICE_STRATEGY,
     DEFAULT_WORKSPACE_ID,
     ENV_FILE,
@@ -50,6 +51,10 @@ from post_optimizer.core.gepa_trainer import (
 from post_optimizer.core.hill_climbing import (
     HillClimbingOptimizer,
     SurgicalThreadOptimizer,
+)
+from post_optimizer.core.register_packs import (
+    get_register_pack,
+    list_register_packs,
 )
 from post_optimizer.core.router import ContentRouterModule
 from post_optimizer.core.single_generator import TweetGeneratorModule
@@ -124,6 +129,7 @@ from post_optimizer.utils import (
     get_workspace,
     initialize_dspy,
     list_facts,
+    list_glossary,
     list_voice_profile_records,
     list_workspaces,
     load_all_platform_categories,
@@ -179,19 +185,24 @@ def initialize_session_state() -> None:
             )
             settings["persona_id"] = ws.default_persona
             settings["arabic_dialect"] = ws.default_dialect
+            settings["register_pack_id"] = ws.default_register_pack
             if settings.get("platform_id") not in settings["active_platforms"]:
                 settings["platform_id"] = settings["active_platforms"][0]
+        elif ws.default_register_pack and not settings.get("register_pack_id"):
+            settings["register_pack_id"] = ws.default_register_pack
 
     platform_categories = load_all_platform_categories(workspace_id=ws_id)
     input_history = load_input_history(workspace_id=ws_id)
     opt_history = load_optimization_history(workspace_id=ws_id)
     facts = list_facts(workspace_id=ws_id)
+    glossary_items = list_glossary(workspace_id=ws_id)
     SessionStateManager.initialize(
         platform_categories=platform_categories,
         input_history=input_history,
         optimization_history=opt_history,
         settings=settings,
         fact_vault_entries=facts,
+        glossary_entries=glossary_items,
     )
 
 
@@ -243,6 +254,10 @@ def _persist_current_settings(**overrides) -> None:
             "voice_strategy",
             st.session_state.get("voice_strategy", DEFAULT_VOICE_STRATEGY),
         ),
+        register_pack_id=overrides.get(
+            "register_pack_id",
+            st.session_state.get("register_pack_id", DEFAULT_REGISTER_PACK_ID),
+        ),
     )
     save_settings(payload)
 
@@ -253,12 +268,14 @@ def _switch_active_workspace(target_ws: Workspace) -> None:
     inputs = load_input_history(workspace_id=target_ws.id)
     runs = load_optimization_history(workspace_id=target_ws.id)
     facts = list_facts(workspace_id=target_ws.id)
+    glossary_items = list_glossary(workspace_id=target_ws.id)
     SessionStateManager.apply_workspace_switch(
         workspace=target_ws,
         platform_categories=rubrics,
         input_history=inputs,
         optimization_history=runs,
         fact_vault_entries=facts,
+        glossary_entries=glossary_items,
     )
     _persist_current_settings(
         active_workspace_id=target_ws.id,
@@ -266,6 +283,7 @@ def _switch_active_workspace(target_ws: Workspace) -> None:
         platform_id=st.session_state.platform_id,
         persona_id=st.session_state.persona_id,
         arabic_dialect=st.session_state.arabic_dialect,
+        register_pack_id=st.session_state.register_pack_id,
     )
 
 
@@ -324,6 +342,9 @@ def render_sidebar_configuration() -> tuple:
                             active_platforms=list(st.session_state.active_platforms),
                             default_persona=st.session_state.persona_id,
                             default_dialect=st.session_state.arabic_dialect,
+                            default_register_pack=st.session_state.get(
+                                "register_pack_id", DEFAULT_REGISTER_PACK_ID
+                            ),
                         )
                     )
                     _switch_active_workspace(created)
@@ -408,6 +429,9 @@ def render_sidebar_configuration() -> tuple:
         new_language = LANGUAGE_OPTIONS[lang_choice]
 
         new_dialect = st.session_state.arabic_dialect
+        new_register_pack_id = str(
+            st.session_state.get("register_pack_id", DEFAULT_REGISTER_PACK_ID) or ""
+        )
         if new_language in ("ar", "auto"):
             dialect_ids = list(ARABIC_DIALECT_PRESETS.keys())
             new_dialect = st.selectbox(
@@ -418,6 +442,21 @@ def render_sidebar_configuration() -> tuple:
                 else 0,
                 format_func=lambda did: ARABIC_DIALECT_PRESETS[did].label,
                 help="Applied whenever generating Arabic output.",
+            )
+            available_packs = list_register_packs()
+            pack_map = {"": "None (Standard Dialect Only)"}
+            for p in available_packs:
+                pack_map[p.id] = p.name
+            pack_ids = list(pack_map.keys())
+            new_register_pack_id = st.selectbox(
+                "Arabic Register Pack",
+                options=pack_ids,
+                index=pack_ids.index(new_register_pack_id)
+                if new_register_pack_id in pack_ids
+                else 0,
+                format_func=lambda pid: pack_map[pid],
+                key="register_pack_select",
+                help="Pluggable Arabic voice pack (Seed Corpus + Preferred Glossary + Platform Tone Shift).",
             )
 
         # Default technical values from session state (preserved cleanly in Creator Mode)
@@ -616,6 +655,8 @@ def render_sidebar_configuration() -> tuple:
             or new_persona_id != st.session_state.persona_id
             or new_language != st.session_state.language
             or new_dialect != st.session_state.arabic_dialect
+            or new_register_pack_id
+            != st.session_state.get("register_pack_id", DEFAULT_REGISTER_PACK_ID)
             or new_studio_mode != st.session_state.studio_mode
         )
         if changed:
@@ -637,6 +678,7 @@ def render_sidebar_configuration() -> tuple:
                 persona_id=new_persona_id,
                 language=new_language,
                 arabic_dialect=new_dialect,
+                register_pack_id=new_register_pack_id,
                 studio_mode=new_studio_mode,
             )
             _persist_current_settings()
@@ -644,6 +686,7 @@ def render_sidebar_configuration() -> tuple:
                 new_active != active_workspace.active_platforms
                 or new_persona_id != active_workspace.default_persona
                 or new_dialect != active_workspace.default_dialect
+                or new_register_pack_id != active_workspace.default_register_pack
             ):
                 active_workspace = upsert_workspace(
                     active_workspace.model_copy(
@@ -651,6 +694,7 @@ def render_sidebar_configuration() -> tuple:
                             "active_platforms": list(new_active),
                             "default_persona": new_persona_id,
                             "default_dialect": new_dialect,
+                            "default_register_pack": new_register_pack_id,
                         }
                     )
                 )
@@ -666,6 +710,7 @@ def render_sidebar_configuration() -> tuple:
         get_persona_preset(new_persona_id),
         new_language,
         new_dialect,
+        new_register_pack_id,
         new_studio_mode,
         new_strategy,
         new_voice_strategy,
@@ -692,6 +737,7 @@ def main() -> None:
         active_persona,
         output_language,
         arabic_dialect,
+        register_pack_id,
         studio_mode,
         optimization_strategy,
         voice_strategy,
@@ -722,6 +768,9 @@ def main() -> None:
     workspace_facts = list_facts(workspace_id=active_workspace.id)
     st.session_state.fact_vault_entries = workspace_facts
     fact_vault_text, banned_phrases = format_fact_vault_for_prompt(workspace_facts)
+    workspace_glossary = list_glossary(workspace_id=active_workspace.id)
+    st.session_state.glossary_entries = workspace_glossary
+    active_register_pack = get_register_pack(register_pack_id)
 
     tab_opt, tab_campaign, tab_vault, tab_gepa = st.tabs(
         [
@@ -767,6 +816,7 @@ def main() -> None:
                                 history_records=st.session_state.optimization_history,
                                 platform_id=camp_prof.id,
                                 top_k=3,
+                                register_pack=active_register_pack,
                             )
                             + camp_style_examples
                         )
@@ -783,6 +833,8 @@ def main() -> None:
                             banned_phrases=banned_phrases,
                             target_parts=st.session_state.thread_length,
                             pricing_map=pricing_map,
+                            register_pack=active_register_pack,
+                            workspace_glossary=workspace_glossary,
                         )
                     st.session_state.campaign_plan = plan
                     st.rerun()
@@ -808,7 +860,12 @@ def main() -> None:
             st.rerun()
 
     with tab_vault:
-        render_fact_vault_tab(workspace=active_workspace, facts=workspace_facts)
+        render_fact_vault_tab(
+            workspace=active_workspace,
+            facts=workspace_facts,
+            glossary_entries=workspace_glossary,
+            register_pack=active_register_pack,
+        )
 
     with tab_gepa:
         render_gepa_trainer_tab(
@@ -1205,6 +1262,10 @@ def main() -> None:
                                     language=steer_lang,
                                     arabic_dialect=steer_dialect,
                                     fact_vault_text=fact_vault_text,
+                                    register_pack=active_register_pack,
+                                    input_text=st.session_state.optimizing_text
+                                    or input_text.strip(),
+                                    workspace_glossary=workspace_glossary,
                                 )
                                 locked_prefix = (
                                     extract_first_line_hook(
@@ -1235,6 +1296,7 @@ def main() -> None:
                                         history_records=st.session_state.optimization_history,
                                         platform_id=active_platform.id,
                                         top_k=3,
+                                        register_pack=active_register_pack,
                                     )
                                     style_examples = dyn_winners + style_examples
                                 snap = snapshot_lm_history(steer_lm)
@@ -1346,6 +1408,8 @@ def main() -> None:
                                         target_parts=st.session_state.thread_length,
                                         fact_vault_text=fact_vault_text,
                                         banned_phrases=banned_phrases,
+                                        register_pack=active_register_pack,
+                                        workspace_glossary=workspace_glossary,
                                     )
                                 usage = collect_lm_history_usage(
                                     snap,
@@ -1418,6 +1482,7 @@ def main() -> None:
                     history_records=st.session_state.optimization_history,
                     platform_id=active_platform.id,
                     top_k=3,
+                    register_pack=active_register_pack,
                 )
                 style_examples = dyn_winners + style_examples
 
@@ -1427,6 +1492,9 @@ def main() -> None:
                 language=output_language,
                 arabic_dialect=arabic_dialect,
                 fact_vault_text=fact_vault_text,
+                register_pack=active_register_pack,
+                input_text=st.session_state.optimizing_text,
+                workspace_glossary=workspace_glossary,
             )
             compiled_loaded = False
 

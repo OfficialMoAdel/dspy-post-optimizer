@@ -442,7 +442,8 @@ def test_mcp_server_ndjson_full_tool_and_resource_lifecycle(
     assert resps[1]["result"]["serverInfo"]["name"] == "post-optimizer"
     assert resps[2]["result"] == {}
     tool_names = [t["name"] for t in resps[3]["result"]["tools"]]
-    assert len(tool_names) == len(MCP_TOOLS) == 8
+    assert len(tool_names) == len(MCP_TOOLS)
+    assert len(tool_names) >= 8
     assert {"list_workspaces", "validate_post", "ingest_content", "generate_post", "generate_campaign", "cascade_repurpose"}.issubset(set(tool_names))
 
     assert resps[4]["result"]["isError"] is False
@@ -516,4 +517,4 @@ def test_mcp_server_live_subprocess_stdio_roundtrip() -> None:
     r1 = json.loads(out_lines[0])
     r2 = json.loads(out_lines[1])
     assert r1["id"] == 1 and r1["result"]["serverInfo"]["name"] == "post-optimizer"
-    assert r2["id"] == 2 and len(r2["result"]["tools"]) == 8
+    assert r2["id"] == 2 and len(r2["result"]["tools"]) == len(MCP_TOOLS)

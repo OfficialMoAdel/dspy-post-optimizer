@@ -1,0 +1,173 @@
+{
+  "id": "egyptian_business_brand",
+  "name": "🛍️ Egyptian Business & Brand (Warm Local Voice)",
+  "dialect": "egyptian_colloquial",
+  "domain": "business_brand",
+  "warmth_level": "warm_brand",
+  "description": "Warm, trustworthy Egyptian Colloquial Arabic for local brands, e-commerce stores, and service businesses — concrete details, natural DM/WhatsApp CTAs, zero pushy ad hype or robotic MSA.",
+  "style_rules": [
+    "اكتب بـ 'عامية مصرية دافئة وقريبة من العميل' كأنك صاحب مشروع محترم بيكلم عميله بأمانة ووضوح.",
+    "ركز على التفاصيل الملموسة (السعر، الخامة، ميعاد التوصيل، حل مشكلة العميل) بدل الكلام الإنشائي العام.",
+    "اختم بدعوة طبيعية ومريحة للطلب أو الاستفسار (DM أو واتساب أو الرسايل) من غير إلحاح أو أسلوب إعلانات فج.",
+    "امنع تراكيب الذكاء الاصطناعي ولغة الإعلانات المبالغ فيها (فرصة العمر، الحق قبل النفاذ، عرض خرافي، إطلاق العنان)."
+  ],
+  "platform_register_shifts": {
+    "facebook_post": "Facebook Register: دافئ وحواري قريب من الجمهور — احكِ القصة أو عالج اعتراض العميل بهدوء ووضوح، واختم بدعوة ودودة للتجربة أو السؤال.",
+    "instagram_post": "Instagram Register: أقصر وأكثر تركيزاً وبصرية — افتح بسطر جذاب قبل '...more'، اعرض التفاصيل بسرعة، واختم بـ DM/واتساب واضح.",
+    "instagram_carousel": "Instagram Carousel Register: كل شريحة فكرة واحدة سريعة ومريحة للعين بالمصري الواضح، والختام بدعوة حفظ أو DM.",
+    "linkedin_post": "LinkedIn Register: أهدى قليلاً ومناسب لأصحاب المشاريع والشركات B2B — ركز على الجودة والنتائج والالتزام بالمواعيد.",
+    "x_single": "X Single Register: موجز ومباشر جداً — عرض أو قيمة واضحة في سطرين مع طريقة الطلب فوراً.",
+    "x_thread": "X Thread Register: خطوات أو قصة منتج سريعة وواضحة بدون حشو، مع CTA طبيعي في آخر تغريدة."
+  },
+  "code_switching_policy": "Keep everyday Egyptian Arabic warm and dominant. Keep only widely used social/product labels like 'DM' or genuine product names (e.g., 'Cold Brew') in English when natural; prefer clear Arabic for shopping actions (طلب، التوصيل، خصم، اشتراك، السعر، العميل، واتساب).",
+  "seed_corpus": [
+    {
+      "platform_id": "instagram_post",
+      "tags": ["offer", "coffee", "delivery", "dm", "whatsapp"],
+      "input_text": "قهوة Cold Brew محمصة طازة كل جمعة بـ 95 جنيه، توصيل في القاهرة خلال 48 ساعة، الطلب على الواتساب أو DM.",
+      "output_text": "الـ Cold Brew بتاع الجمعة جهز — محمّص طازة ومنقوع 18 ساعة عشان طعمه يطلع ناعم ومن غير مرارة.\n\nالإزازة 250 مل بـ 95 جنيه، وبتوصلك لحد باب البيت في القاهرة خلال 48 ساعة.\n\nلو عايز تحجز حصتك للأسبوع ده، ابعتلنا على الـ DM أو واتساب."
+    },
+    {
+      "platform_id": "facebook_post",
+      "tags": ["customer-service", "shipping", "trust", "ecommerce"],
+      "input_text": "العملاء بيشتكوا من تأخير الرد والشحن في المتاجر أونلاين؛ إحنا بنأكد الطلب خلال ساعة ونبلغهم بميعاد الشحن.",
+      "output_text": "أكتر حاجة بتضايق أي حد بيطلب أونلاين مش السعر — هي إنه يبعت رسالة ويفضل مستني يومين حد يرد عليه، وبعدها الشحنة تتأخر أسبوع.\n\nعشان كده في شغلنا بنمشي بقاعدة بسيطة: بنأكد طلبك خلال ساعة، وبتوصلك رسالة واضحة بميعاد الشحن عشان تبقى عارف حاجتك فين بالضبط.\n\nجرّب تطلب مننا أول مرة، وقولنا رأيك بصراحة."
+    },
+    {
+      "platform_id": "facebook_post",
+      "tags": ["quality", "behind-the-scenes", "apparel", "trust"],
+      "input_text": "بنستخدم قطن مصري 100% ونغسل العينة 5 مرات قبل ما نطرح المقاسات للعملاء.",
+      "output_text": "قبل ما ننزل أي قطعة جديدة، بنغسل العينة 5 مرات في غسالة عادية زي اللي في بيتك بالضبط.\n\nلو كشّت أو لونها بهت، بنرجعها للمصنع وما بتطلعش للعميل أصلاً. الخامة قطن مصري 100%، والمقاسات مضبوطة من أول مرة.\n\nتقدر تشوف الألوان المتاحة وتطلب مباشرة من الرسايل."
+    },
+    {
+      "platform_id": "instagram_post",
+      "tags": ["comparison", "packages", "branding", "services"],
+      "input_text": "الفرق بين الباقة الأساسية وباقة الشركات في تصميم الهوية البصرية وإمتى تختار كل واحدة.",
+      "output_text": "كتير بيسألونا: أبدأ بالباقة الأساسية ولا أستنى لباقة الشركات؟\n\nلو لسه بتطلق مشروعك وعايز شكل مرتب تبدأ بيه بيع بسرعة، الباقة الأساسية هتكفيك وزيادة. أما لو عندك فريق وبتجهز لفروع أو حملات كبيرة، باقة الشركات هتوفّر عليك تعديلات كتير قدام.\n\nابعتلنا تفاصيل مشروعك في DM وهنرشحلك الأنسب لميزانيتك بصراحة."
+    },
+    {
+      "platform_id": "instagram_post",
+      "tags": ["scarcity", "shipping", "cairo", "dm"],
+      "input_text": "باقي 12 قطعة فقط من دفعة الأسبوع، شحن مجاني للطلبات فوق 800 جنيه.",
+      "output_text": "باقي 12 قطعة بس من دفعة الأسبوع ده، وبعدها هنقفل الحجز لحد الأحد الجاي.\n\nالتوصيل مجاني لأي طلب فوق 800 جنيه داخل القاهرة والجيزة — ابعتلنا على الـ DM نأكدلك مقاسك دلوقتي."
+    }
+  ],
+  "glossary": [
+    {
+      "source": "direct message",
+      "target": "DM",
+      "variants": ["الرسائل المباشرة", "الرسايل الخاصة", "dm"],
+      "kind": "keep_english",
+      "priority": 90
+    },
+    {
+      "source": "whatsapp",
+      "target": "واتساب",
+      "variants": ["WhatsApp", "الواتس آب", "واتس اب"],
+      "kind": "prefer_arabic",
+      "priority": 85
+    },
+    {
+      "source": "order",
+      "target": "طلب",
+      "variants": ["الـ order", "أوردر", "orders"],
+      "kind": "prefer_arabic",
+      "priority": 80
+    },
+    {
+      "source": "shipping",
+      "target": "التوصيل",
+      "variants": ["الشحن السريع", "delivery"],
+      "kind": "prefer_arabic",
+      "priority": 80
+    },
+    {
+      "source": "discount",
+      "target": "خصم",
+      "variants": ["تخفيض حصري", "off", "discounts"],
+      "kind": "prefer_arabic",
+      "priority": 75
+    },
+    {
+      "source": "subscription",
+      "target": "اشتراك",
+      "variants": ["عضوية", "subscriptions"],
+      "kind": "prefer_arabic",
+      "priority": 75
+    },
+    {
+      "source": "recommend",
+      "target": "نرشّحلك",
+      "variants": ["نوصي بـ", "recommended", "recommends"],
+      "kind": "prefer_arabic",
+      "priority": 75
+    },
+    {
+      "source": "calendar",
+      "target": "أجندة",
+      "variants": ["تقويم", "جدول مواعيد"],
+      "kind": "prefer_arabic",
+      "priority": 70
+    },
+    {
+      "source": "price",
+      "target": "السعر",
+      "variants": ["التكلفة المالية", "التسعيرة", "pricing"],
+      "kind": "prefer_arabic",
+      "priority": 70
+    },
+    {
+      "source": "customer",
+      "target": "العميل",
+      "variants": ["المستهلك", "الزبون", "customers"],
+      "kind": "prefer_arabic",
+      "priority": 70
+    }
+  ],
+  "drift_rules": {
+    "anti_bot_patterns": [
+      "في عالم اليوم المتسارع",
+      "في عصرنا الحالي",
+      "هل تساءلت يوماً",
+      "هل تساءلت يوما",
+      "دعنا نستكشف",
+      "ليس مجرد .* بل هو",
+      "لا يقتصر الأمر على .* بل",
+      "يعد .* بمثابة",
+      "تعد .* بمثابة",
+      "يمثل نقلة نوعية",
+      "إطلاق العنان",
+      "ثورة حقيقية في عالم",
+      "تجربة لا تنسى",
+      "استثنائية بكل المقاييس",
+      "وفي الختام",
+      "لا تتردد في"
+    ],
+    "formal_drift_markers": [
+      "من أجل",
+      "علاوة على ذلك",
+      "وبالتالي فإن",
+      "حيث أن",
+      "مما يؤدي إلى",
+      "على الرغم من",
+      "سوف نقوم ب",
+      "بشكل ملحوظ",
+      "ينبغي علينا",
+      "بمثابة"
+    ],
+    "formal_drift_threshold": 2,
+    "over_colloquial_markers": [
+      "فرصة العمر",
+      "الحق قبل النفاذ",
+      "عرض خرافي لا يعوض",
+      "هتتصدم من السعر"
+    ],
+    "anglicism_warnings": [
+      "الـ order",
+      "الـ customer",
+      "الـ shipping"
+    ],
+    "enable_ngram_signal": true,
+    "min_arabic_chars_for_ngram": 120
+  }
+}

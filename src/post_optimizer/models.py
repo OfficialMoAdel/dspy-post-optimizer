@@ -379,6 +379,7 @@ class Workspace(BaseModel):
     active_platforms: List[str] = Field(default_factory=list)
     default_persona: str = "tech_practitioner"
     default_dialect: str = "professional_modern"
+    default_register_pack: str = ""
     created_at: str = ""
 
 
@@ -492,3 +493,59 @@ class CampaignPlan(BaseModel):
     posts: List[CampaignPostItem] = Field(default_factory=list)
     usage: TokenUsage = Field(default_factory=TokenUsage)
     created_at: str = ""
+
+
+class GlossaryEntry(BaseModel):
+    """Preferred term / code-switching rule with priority and inflection variants (Phase 4)."""
+
+    id: Optional[int] = None
+    workspace_id: str = "default"
+    source: str = Field(..., min_length=1)
+    target: str = Field(..., min_length=1)
+    variants: List[str] = Field(default_factory=list)
+    kind: Literal["keep_english", "prefer_arabic", "brand_term"] = "prefer_arabic"
+    priority: int = Field(default=70, ge=1, le=100)
+    updated_at: str = ""
+
+
+class SeedCorpusPair(BaseModel):
+    """Reference (raw_idea -> authentic_output) exemplar bundled in a Register Pack."""
+
+    input_text: str = Field(..., min_length=1)
+    output_text: str = Field(..., min_length=1)
+    platform_id: Optional[str] = None
+    tags: List[str] = Field(default_factory=list)
+
+
+class DriftRulesConfig(BaseModel):
+    """Zero-cost Anti-Bot and Formal-Drift detection rules attached to a Register Pack."""
+
+    anti_bot_patterns: List[str] = Field(default_factory=list)
+    formal_drift_markers: List[str] = Field(default_factory=list)
+    formal_drift_threshold: int = Field(default=2, ge=1, le=10)
+    over_colloquial_markers: List[str] = Field(default_factory=list)
+    anglicism_warnings: List[str] = Field(default_factory=list)
+    enable_ngram_signal: bool = True
+    min_arabic_chars_for_ngram: int = Field(default=120, ge=40, le=1000)
+
+
+class RegisterPack(BaseModel):
+    """Pluggable Dialect & Register Pack separating linguistic policy, corpus, glossary, and drift rules from code."""
+
+    id: str = Field(..., min_length=1)
+    name: str = Field(..., min_length=1)
+    dialect: str = "egyptian_colloquial"
+    domain: str = "general"
+    warmth_level: Literal[
+        "formal_calm",
+        "white_arabic",
+        "educated_egyptian",
+        "warm_brand",
+    ] = "educated_egyptian"
+    description: str = ""
+    style_rules: List[str] = Field(default_factory=list)
+    platform_register_shifts: Dict[str, str] = Field(default_factory=dict)
+    code_switching_policy: str = ""
+    seed_corpus: List[SeedCorpusPair] = Field(default_factory=list)
+    glossary: List[GlossaryEntry] = Field(default_factory=list)
+    drift_rules: DriftRulesConfig = Field(default_factory=DriftRulesConfig)

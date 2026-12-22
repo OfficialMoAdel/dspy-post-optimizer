@@ -29,6 +29,9 @@ dev = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+post_optimizer = ["register_packs/*.json"]
+
 [tool.ruff]
 src = ["src", "tests"]
 line-length = 100

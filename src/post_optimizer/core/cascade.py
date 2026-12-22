@@ -19,8 +19,10 @@ from post_optimizer.helpers import (
 )
 from post_optimizer.models import (
     CascadeDraft,
+    GlossaryEntry,
     PersonaPreset,
     PlatformProfile,
+    RegisterPack,
     TokenUsage,
     ValidationResult,
 )
@@ -111,6 +113,8 @@ class CascadeRepurposerModule(dspy.Module):
         target_parts: int = 5,
         fact_vault_text: str = "",
         banned_phrases: Optional[Sequence[str]] = None,
+        register_pack: Optional[RegisterPack] = None,
+        workspace_glossary: Optional[Sequence[GlossaryEntry]] = None,
     ) -> List[CascadeDraft]:
         self.last_usage = TokenUsage()
         if not target_platform_ids:
@@ -124,6 +128,7 @@ class CascadeRepurposerModule(dspy.Module):
             else str(anchor_content)
         )
         style_text = format_style_examples(style_examples)
+        glossary_query_text = f"{original_concept}\n{anchor_str}".strip()
 
         exec_pairs = []
         target_profiles: List[PlatformProfile] = []
@@ -138,6 +143,9 @@ class CascadeRepurposerModule(dspy.Module):
                 language=language,
                 arabic_dialect=arabic_dialect,
                 fact_vault_text=fact_vault_text,
+                register_pack=register_pack,
+                input_text=glossary_query_text,
+                workspace_glossary=workspace_glossary,
             )
 
             if prof.kind == "multi":

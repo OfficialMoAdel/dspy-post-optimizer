@@ -26,6 +26,7 @@ from post_optimizer.constants import (
     GEPA_MAX_BUDGET,
     GEPA_MIN_BUDGET,
     GEPA_MIN_EXAMPLES,
+    GLOSSARY_KINDS,
     LANGUAGE_OPTIONS,
     MAX_SCORE,
     OUTCOME_TAG_HIGH,
@@ -42,6 +43,7 @@ from post_optimizer.core.gepa_trainer import (
     delete_compiled_profile,
     is_gepa_available,
 )
+from post_optimizer.core.glossary import merge_glossary_entries
 from post_optimizer.core.ingest import (
     IngestError,
     enrich_ingest_with_lm,
@@ -67,12 +69,14 @@ from post_optimizer.models import (
     CategoryConfig,
     EvaluationResult,
     FactVaultEntry,
+    GlossaryEntry,
     IngestResult,
     ModelPricing,
     OptimizationRecord,
     PairwiseMatchup,
     PersonaPreset,
     PlatformProfile,
+    RegisterPack,
     RouteRecommendation,
     TokenUsage,
     VoiceNudgeStatus,
@@ -87,11 +91,14 @@ from post_optimizer.ui.cache import (
 )
 from post_optimizer.utils import (
     delete_fact,
+    delete_glossary_entry,
     list_facts,
+    list_glossary,
     load_optimization_history,
     save_all_platform_categories,
     update_run_feedback,
     upsert_fact,
+    upsert_glossary_entry,
     upsert_voice_profile_record,
 )
 
@@ -1367,6 +1374,8 @@ def render_saved_results_history(
 def render_fact_vault_tab(
     workspace: Workspace,
     facts: List[FactVaultEntry],
+    glossary_entries: Optional[List[GlossaryEntry]] = None,
+    register_pack: Optional[RegisterPack] = None,
 ) -> None:
     """Brand & Fact Vault tab: deterministic factual grounding & banned phrases per workspace."""
     st.subheader(f"Fact Vault — {workspace.name}")
@@ -1460,6 +1469,117 @@ def render_fact_vault_tab(
                         st.caption(
                             "Banned phrases: " + ", ".join(entry.banned_phrases)
                         )
+
+    # Phase 4: Preferred Glossary & Code-Switching Manager
+    st.divider()
+    st.subheader(f"Preferred Glossary & Code-Switching — {workspace.name}")
+    ws_glossary = list(glossary_entries or [])
+    pack_glossary = list(register_pack.glossary) if register_pack else []
+    merged_glossary = merge_glossary_entries(
+        pack_entries=pack_glossary, workspace_entries=ws_glossary
+    )
+    pack_note = (
+        f" · Active Register Pack: **{register_pack.name}** ({len(pack_glossary)} defaults)"
+        if register_pack
+        else ""
+    )
+    st.caption(
+        f"Active terminology rules: **{len(ws_glossary)}** workspace override(s) · "
+        f"**{len(merged_glossary)}** total merged rules (top 5 matching terms injected conditionally per post){pack_note}."
+    )
+
+    g_form, g_list = st.columns([1.2, 1.8])
+    with g_form:
+        st.markdown("#### Add preferred term rule")
+        g_source = st.text_input(
+            "Source term / phrase",
+            placeholder="e.g., docker compose, recommend, order",
+            key=f"gl_source_{workspace.id}",
+        )
+        g_target = st.text_input(
+            "Preferred output term",
+            placeholder="e.g., Docker Compose, يرشّح, طلب",
+            key=f"gl_target_{workspace.id}",
+        )
+        g_variants_raw = st.text_input(
+            "Variants (comma-separated, optional)",
+            placeholder="e.g., حاويات دوكر, دوكر كومبوز",
+            key=f"gl_variants_{workspace.id}",
+        )
+        g_kind = st.selectbox(
+            "Rule type",
+            options=GLOSSARY_KINDS,
+            key=f"gl_kind_{workspace.id}",
+            help="keep_english preserves tech terms in English; prefer_arabic enforces natural Arabic; brand_term locks brand spelling.",
+        )
+        g_priority = int(
+            st.slider(
+                "Priority (1–100)",
+                min_value=1,
+                max_value=100,
+                value=80,
+                key=f"gl_priority_{workspace.id}",
+            )
+        )
+        if st.button(
+            "Save Glossary Term",
+            key=f"gl_save_btn_{workspace.id}",
+            width="stretch",
+        ):
+            if g_source.strip() and g_target.strip():
+                upsert_glossary_entry(
+                    GlossaryEntry(
+                        workspace_id=workspace.id,
+                        source=g_source.strip(),
+                        target=g_target.strip(),
+                        variants=parse_banned_phrases_text(g_variants_raw),
+                        kind=g_kind,  # type: ignore[arg-type]
+                        priority=g_priority,
+                    )
+                )
+                st.session_state.glossary_entries = list_glossary(workspace.id)
+                st.rerun()
+            else:
+                st.warning("Enter both source and target terms before saving.")
+
+    with g_list:
+        st.markdown("#### Workspace glossary overrides")
+        if not ws_glossary:
+            st.info(
+                "No custom workspace glossary entries yet. Add overrides on the left or rely on your active Register Pack defaults."
+            )
+        else:
+            for item in ws_glossary:
+                with st.container(border=True):
+                    c_info, c_del = st.columns([4.5, 0.8])
+                    with c_info:
+                        st.markdown(
+                            f"**[{item.priority}]** `{html.escape(item.source)}` → "
+                            f"**{html.escape(item.target)}** *({item.kind})*"
+                        )
+                        if item.variants:
+                            st.caption("Variants: " + ", ".join(item.variants))
+                    with c_del:
+                        if item.id is not None and st.button(
+                            "✕",
+                            key=f"gl_del_{workspace.id}_{item.id}",
+                            help="Delete glossary term",
+                        ):
+                            delete_glossary_entry(item.id)
+                            st.session_state.glossary_entries = list_glossary(
+                                workspace.id
+                            )
+                            st.rerun()
+
+        if register_pack and register_pack.glossary:
+            with st.expander(
+                f"Active pack defaults ({register_pack.id} — {len(register_pack.glossary)} terms)",
+                expanded=False,
+            ):
+                for item in register_pack.glossary[:15]:
+                    st.caption(
+                        f"[{item.priority}] {item.source} → {item.target} ({item.kind})"
+                    )
 
 
 def render_gepa_trainer_tab(

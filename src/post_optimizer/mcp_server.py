@@ -17,15 +17,19 @@ from post_optimizer.constants import (
     DEFAULT_CAMPAIGN_ANGLE_IDS,
     DEFAULT_WORKSPACE_ID,
     FACT_VAULT_CATEGORIES,
+    GLOSSARY_KINDS,
 )
 from post_optimizer.platforms import PLATFORM_PROFILES
 from post_optimizer.service import (
     add_fact_payload,
+    add_glossary_entry_payload,
     cascade_repurpose_payload,
     generate_campaign_payload,
     generate_post_payload,
     get_fact_vault_payload,
+    get_glossary_payload,
     ingest_source_payload,
+    list_register_packs_payload,
     list_workspaces_payload,
     validate_post_payload,
 )
@@ -158,6 +162,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "persona_id": {"type": "string"},
                 "language": {"type": "string", "enum": ["auto", "en", "ar"]},
                 "arabic_dialect": {"type": "string"},
+                "register_pack_id": {"type": "string"},
                 "strategy": {
                     "type": "string",
                     "enum": ["pairwise", "hill_climbing"],
@@ -201,6 +206,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "persona_id": {"type": "string"},
                 "language": {"type": "string", "enum": ["auto", "en", "ar"]},
                 "arabic_dialect": {"type": "string"},
+                "register_pack_id": {"type": "string"},
                 "target_parts": {"type": "integer", "minimum": 2, "maximum": 10, "default": 5},
             },
             "required": ["source_brief"],
@@ -230,9 +236,49 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "persona_id": {"type": "string"},
                 "language": {"type": "string", "enum": ["auto", "en", "ar"]},
                 "arabic_dialect": {"type": "string"},
+                "register_pack_id": {"type": "string"},
                 "target_parts": {"type": "integer", "minimum": 2, "maximum": 10, "default": 5},
             },
             "required": ["anchor_content", "source_platform_id", "target_platform_ids"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_register_packs",
+        "description": "List all available pluggable Arabic Register & Dialect Packs (e.g. egyptian_tech_builder, egyptian_business_brand).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_glossary",
+        "description": "Inspect merged Preferred Glossary entries (Register Pack defaults + Workspace overrides) and optional top-5 query matches.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workspace_id": {"type": "string", "default": DEFAULT_WORKSPACE_ID},
+                "register_pack_id": {"type": "string"},
+                "query_text": {"type": "string"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "add_glossary_entry",
+        "description": "Add a Preferred Glossary / code-switching rule with priority and variants for a workspace.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workspace_id": {"type": "string", "default": DEFAULT_WORKSPACE_ID},
+                "source": {"type": "string"},
+                "target": {"type": "string"},
+                "variants": {"type": "array", "items": {"type": "string"}},
+                "kind": {"type": "string", "enum": GLOSSARY_KINDS, "default": "prefer_arabic"},
+                "priority": {"type": "integer", "minimum": 1, "maximum": 100, "default": 75},
+            },
+            "required": ["source", "target"],
             "additionalProperties": False,
         },
     },
@@ -255,6 +301,9 @@ class PostOptimizerMCPServer:
             "generate_post": self._tool_generate_post,
             "generate_campaign": self._tool_generate_campaign,
             "cascade_repurpose": self._tool_cascade_repurpose,
+            "list_register_packs": self._tool_list_register_packs,
+            "get_glossary": self._tool_get_glossary,
+            "add_glossary_entry": self._tool_add_glossary_entry,
         }
         if tool_handlers:
             self._handlers.update(tool_handlers)
@@ -313,6 +362,7 @@ class PostOptimizerMCPServer:
             persona_id=args.get("persona_id"),
             language=args.get("language"),
             arabic_dialect=args.get("arabic_dialect"),
+            register_pack_id=args.get("register_pack_id"),
             strategy=str(args.get("strategy") or "pairwise"),
             voice_strategy=args.get("voice_strategy"),
             polish_draft=bool(args.get("polish_draft", False)),
@@ -332,6 +382,7 @@ class PostOptimizerMCPServer:
             persona_id=args.get("persona_id"),
             language=args.get("language"),
             arabic_dialect=args.get("arabic_dialect"),
+            register_pack_id=args.get("register_pack_id"),
             target_parts=int(args.get("target_parts") or 5),
         )
 
@@ -349,7 +400,34 @@ class PostOptimizerMCPServer:
             persona_id=args.get("persona_id"),
             language=args.get("language"),
             arabic_dialect=args.get("arabic_dialect"),
+            register_pack_id=args.get("register_pack_id"),
             target_parts=int(args.get("target_parts") or 5),
+        )
+
+    @staticmethod
+    def _tool_list_register_packs(args: Dict[str, Any]) -> Any:
+        _ = args
+        return list_register_packs_payload()
+
+    @staticmethod
+    def _tool_get_glossary(args: Dict[str, Any]) -> Any:
+        return get_glossary_payload(
+            workspace_id=str(args.get("workspace_id") or DEFAULT_WORKSPACE_ID),
+            register_pack_id=args.get("register_pack_id"),
+            query_text=args.get("query_text"),
+        )
+
+    @staticmethod
+    def _tool_add_glossary_entry(args: Dict[str, Any]) -> Any:
+        if not args.get("source") or not args.get("target"):
+            raise ValueError("Missing required parameters 'source' and 'target'.")
+        return add_glossary_entry_payload(
+            workspace_id=str(args.get("workspace_id") or DEFAULT_WORKSPACE_ID),
+            source=str(args["source"]),
+            target=str(args["target"]),
+            variants=args.get("variants") or [],
+            kind=str(args.get("kind") or "prefer_arabic"),
+            priority=int(args.get("priority") or 75),
         )
 
     def _list_resources(self) -> List[Dict[str, Any]]:
@@ -360,7 +438,13 @@ class PostOptimizerMCPServer:
                 "name": "Workspaces",
                 "description": "All configured Post Optimizer brand workspaces.",
                 "mimeType": "application/json",
-            }
+            },
+            {
+                "uri": "post-optimizer://register-packs",
+                "name": "Register Packs",
+                "description": "Available pluggable Arabic Register & Dialect Packs.",
+                "mimeType": "application/json",
+            },
         ]
         for ws in ws_payload["workspaces"]:
             resources.append(
@@ -376,6 +460,17 @@ class PostOptimizerMCPServer:
     def _read_resource(self, uri: str) -> Dict[str, Any]:
         if uri == "post-optimizer://workspaces":
             data = list_workspaces_payload()
+            return {
+                "contents": [
+                    {
+                        "uri": uri,
+                        "mimeType": "application/json",
+                        "text": json.dumps(data, indent=2, ensure_ascii=False),
+                    }
+                ]
+            }
+        if uri == "post-optimizer://register-packs":
+            data = list_register_packs_payload()
             return {
                 "contents": [
                     {

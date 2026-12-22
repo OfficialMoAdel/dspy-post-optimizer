@@ -7,13 +7,19 @@ Pure Python Voice Learning Engine (Phase 2.3 / v10 — zero Streamlit dependency
 - Holdout A/B Benchmark comparing Baseline vs Dynamic Few-Shot vs Fixed GEPA on quality-per-dollar
 """
 
+import math
 import re
-from typing import Callable, Dict, List, Sequence, Tuple
+from collections import Counter
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from post_optimizer.constants import (
     AUTO_VOICE_NUDGE_THRESHOLD,
     OUTCOME_TAG_HIGH,
     OUTCOME_TAG_WEAK,
+)
+from post_optimizer.core.glossary import (
+    normalize_arabic_text,
+    tokenize_bilingual,
 )
 from post_optimizer.helpers import (
     detect_ai_slop,
@@ -21,6 +27,7 @@ from post_optimizer.helpers import (
 )
 from post_optimizer.models import (
     OptimizationRecord,
+    RegisterPack,
     VoiceABBenchmarkResult,
     VoiceNudgeStatus,
     VoiceProfileRecord,
@@ -31,14 +38,80 @@ _TOKEN_RE = re.compile(r"[\w\u0600-\u06FF]+", re.UNICODE)
 
 
 def _normalize_tokens(text: str) -> set[str]:
-    return {tok.lower() for tok in _TOKEN_RE.findall(text or "") if len(tok) >= 2}
+    return {tok for tok in tokenize_bilingual(text) if len(tok) >= 2}
 
 
 def _char_trigrams(text: str) -> set[str]:
-    cleaned = re.sub(r"\s+", " ", (text or "").strip().lower())
+    cleaned = re.sub(r"\s+", " ", normalize_arabic_text((text or "").strip().lower()))
     if len(cleaned) < 3:
         return {cleaned} if cleaned else set()
     return {cleaned[i : i + 3] for i in range(len(cleaned) - 2)}
+
+
+def _tfidf_features(text: str) -> List[str]:
+    """Extract normalized bilingual word tokens + Arabic-normalized char trigrams for TF-IDF."""
+    words = [tok for tok in tokenize_bilingual(text) if len(tok) >= 2]
+    cleaned = re.sub(r"\s+", " ", normalize_arabic_text((text or "").strip().lower()))
+    trigrams = (
+        [f"~{cleaned[i : i + 3]}" for i in range(len(cleaned) - 2)]
+        if len(cleaned) >= 3
+        else []
+    )
+    # Weight lexical tokens 2x over character trigrams so rare technical/domain words dominate
+    return words + words + trigrams
+
+
+def compute_tfidf_cosine_scores(
+    query_text: str,
+    documents: Sequence[str],
+) -> List[float]:
+    """
+    Lightweight Pure-Python TF-IDF + Cosine Similarity (zero scikit-learn dependency).
+    Fits smoothed IDF = log((1 + N) / (1 + df)) + 1 across `documents`, then returns
+    cosine similarity in [0.0, 1.0] for each document against `query_text`.
+    """
+    n_docs = len(documents)
+    if n_docs == 0:
+        return []
+
+    query_feats = _tfidf_features(query_text)
+    if not query_feats:
+        return [0.0] * n_docs
+
+    doc_counters: List[Counter[str]] = [Counter(_tfidf_features(doc)) for doc in documents]
+    df: Counter[str] = Counter()
+    for cnt in doc_counters:
+        for term in cnt:
+            df[term] += 1
+
+    def _idf(term: str) -> float:
+        return math.log((1.0 + n_docs) / (1.0 + df.get(term, 0))) + 1.0
+
+    q_counts = Counter(query_feats)
+    q_vec: Dict[str, float] = {
+        term: (1.0 + math.log(count)) * _idf(term)
+        for term, count in q_counts.items()
+    }
+    q_norm = math.sqrt(sum(val * val for val in q_vec.values()))
+    if q_norm <= 0.0:
+        return [0.0] * n_docs
+
+    scores: List[float] = []
+    for cnt in doc_counters:
+        if not cnt:
+            scores.append(0.0)
+            continue
+        dot = 0.0
+        d_norm_sq = 0.0
+        for term, count in cnt.items():
+            weight = (1.0 + math.log(count)) * _idf(term)
+            d_norm_sq += weight * weight
+            q_w = q_vec.get(term)
+            if q_w is not None:
+                dot += q_w * weight
+        d_norm = math.sqrt(d_norm_sq)
+        scores.append(dot / (q_norm * d_norm) if d_norm > 0.0 else 0.0)
+    return scores
 
 
 def _jaccard(a: set[str], b: set[str]) -> float:
@@ -145,41 +218,85 @@ def retrieve_dynamic_few_shot_winners(
     platform_id: str,
     top_k: int = 3,
     format_as_pairs: bool = True,
+    register_pack: Optional[RegisterPack] = None,
 ) -> List[str]:
     """
     Dynamic Few-Shot Winner Retrieval ($0 compile cost, instant adaptation):
-    Retrieves the top-k most relevant past winners for `platform_id` using bilingual
-    lexical + character trigram similarity weighted by real-world outcome & human edits.
+    Uses pure-Python TF-IDF Cosine Similarity (with Arabic normalization) weighted by
+    real-world outcome & human edits. When `register_pack` is provided, its `seed_corpus`
+    provides high-quality cold-start exemplars while strictly prioritizing the user's own
+    real human-edited / high-engagement winners as they accumulate.
     """
+    if top_k <= 0:
+        return []
+
     candidates = extract_winner_pairs(
         history_records=history_records,
         platform_id=platform_id,
         include_ai_winners=True,
     )
-    if not candidates or top_k <= 0:
+    for item in candidates:
+        item["is_seed"] = False
+
+    seed_items: List[Dict[str, object]] = []
+    if register_pack and register_pack.seed_corpus:
+        for pair in register_pack.seed_corpus:
+            seed_items.append(
+                {
+                    "input_text": pair.input_text.strip(),
+                    "output_text": pair.output_text.strip(),
+                    "raw_output": pair.output_text.strip(),
+                    "ai_output": pair.output_text.strip(),
+                    "is_human_edited": False,
+                    "is_high_engagement": False,
+                    "best_score": 0.0,
+                    "timestamp": "",
+                    "is_seed": True,
+                    "seed_platform_id": pair.platform_id,
+                    "seed_tags": list(pair.tags or []),
+                }
+            )
+
+    all_pool: List[Dict[str, object]] = list(candidates) + seed_items
+    if not all_pool:
         return []
 
-    q_tokens = _normalize_tokens(query_text)
-    q_trigrams = _char_trigrams(query_text)
+    docs = [
+        " ".join(
+            [
+                str(item["input_text"]),
+                str(item["output_text"]),
+                " ".join(str(t) for t in item.get("seed_tags", [])),  # type: ignore[union-attr]
+            ]
+        ).strip()
+        for item in all_pool
+    ]
+    tfidf_scores = compute_tfidf_cosine_scores(query_text, docs)
     q_rtl = is_rtl_text(query_text)
 
     scored: List[Tuple[float, Dict[str, object]]] = []
-    for item in candidates:
-        cand_in = str(item["input_text"])
+    for item, sim_score in zip(all_pool, tfidf_scores):
         cand_out = str(item["output_text"])
-        combined = f"{cand_in} {cand_out}"
+        lang_bonus = 0.10 if (is_rtl_text(cand_out) == q_rtl) else 0.0
 
-        tok_sim = _jaccard(q_tokens, _normalize_tokens(combined))
-        tri_sim = _jaccard(q_trigrams, _char_trigrams(combined))
-        sim_score = 0.65 * tok_sim + 0.35 * tri_sim
-
-        # Prefer matching script/language softly without hard-blocking bilingual pairs
-        lang_bonus = 0.12 if (is_rtl_text(cand_out) == q_rtl) else 0.0
-        high_bonus = 0.35 if item["is_high_engagement"] else 0.0
-        human_bonus = 0.25 if item["is_human_edited"] else 0.0
-        score_bonus = min(0.20, (float(item["best_score"]) / 9.0) * 0.20)
-
-        total = sim_score + lang_bonus + high_bonus + human_bonus + score_bonus
+        if item.get("is_seed"):
+            # Seed corpus solves cold-start cleanly but yields priority to real user winners
+            plat_bonus = 0.08 if item.get("seed_platform_id") == platform_id else 0.0
+            total = sim_score + lang_bonus + plat_bonus
+        else:
+            # User history winners (especially human-edited & high-engagement) always win priority
+            user_tier_bonus = 0.40
+            high_bonus = 0.45 if item["is_high_engagement"] else 0.0
+            human_bonus = 0.35 if item["is_human_edited"] else 0.0
+            score_bonus = min(0.20, (float(item["best_score"]) / 9.0) * 0.20)
+            total = (
+                sim_score
+                + lang_bonus
+                + user_tier_bonus
+                + high_bonus
+                + human_bonus
+                + score_bonus
+            )
         scored.append((total, item))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
@@ -189,19 +306,23 @@ def retrieve_dynamic_few_shot_winners(
     for item in selected:
         out_txt = str(item["output_text"])
         if format_as_pairs:
-            tag = (
-                "High-Engagement Human Winner"
-                if item["is_high_engagement"] and item["is_human_edited"]
-                else (
-                    "High-Engagement Winner"
-                    if item["is_high_engagement"]
+            if item.get("is_seed"):
+                pack_label = register_pack.id if register_pack else "seed"
+                tag = f"Register Seed Exemplar ({pack_label})"
+            else:
+                tag = (
+                    "High-Engagement Human Winner"
+                    if item["is_high_engagement"] and item["is_human_edited"]
                     else (
-                        "Human-Edited Winner"
-                        if item["is_human_edited"]
-                        else "Top Saved Winner"
+                        "High-Engagement Winner"
+                        if item["is_high_engagement"]
+                        else (
+                            "Human-Edited Winner"
+                            if item["is_human_edited"]
+                            else "Top Saved Winner"
+                        )
                     )
                 )
-            )
             concept_preview = str(item["input_text"])[:180]
             formatted.append(
                 f"[{tag}]\nInput note: {concept_preview}\nWinning voice output:\n{out_txt}"

@@ -34,6 +34,7 @@ SETTINGS_FILE = str(DATA_DIR / "settings.json")
 HISTORY_FILE = str(DATA_DIR / "input_history.json")
 OPTIMIZATION_HISTORY_FILE = str(DATA_DIR / "optimization_history.json")
 COMPILED_PROFILES_DIR = str(DATA_DIR / "compiled_profiles")
+REGISTER_PACKS_DIR = str(DATA_DIR / "register_packs")
 
 # Workspace, Fact Vault & Voice Learning Defaults (Phase 2 / v10)
 DEFAULT_WORKSPACE_ID = "default"
@@ -251,6 +252,15 @@ DEFAULT_CAMPAIGN_ANGLE_IDS: List[str] = [
     "comparison",
     "direct_offer",
     "behind_the_scenes",
+]
+
+# Phase 4: Register & Dialect Engine Defaults (v12)
+DEFAULT_REGISTER_PACK_ID = ""
+MAX_GLOSSARY_MATCHES = 5
+GLOSSARY_KINDS: List[str] = [
+    "keep_english",
+    "prefer_arabic",
+    "brand_term",
 ]
 
 # Error Messages

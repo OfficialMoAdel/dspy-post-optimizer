@@ -4,7 +4,8 @@ Designed to serve both technical creators (X/LinkedIn) and businesses/brands (Fa
 in both English and Arabic.
 """
 
-from typing import Dict, List
+import re
+from typing import Dict, List, Optional, Sequence
 
 from post_optimizer.constants import (
     DEFAULT_ARABIC_DIALECT,
@@ -14,10 +15,16 @@ from post_optimizer.constants import (
 from post_optimizer.models import (
     CategoryConfig,
     DialectPreset,
+    GlossaryEntry,
     PersonaPreset,
     PlatformProfile,
+    RegisterPack,
     SteeringPreset,
 )
+
+_URL_PRESENT_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_OBSIDIAN_LINK_RE = re.compile(r"\[\[[^\]]+\]\]")
+_METRICS_PRESENT_RE = re.compile(r"\b\d+(?:[.,]\d+)?%?(?:\s*(?:EGP|USD|\$|جنيه|ساعة|دقيقة|ms|x))?\b")
 
 
 def _cats(raw: List[Dict[str, object]]) -> List[CategoryConfig]:
@@ -438,15 +445,48 @@ def get_steering_preset(preset_id: str) -> SteeringPreset:
     return STEERING_PRESETS[preset_id]
 
 
+def build_conditional_policy_lines(
+    platform: PlatformProfile,
+    input_text: str = "",
+) -> List[str]:
+    """Return lean conditional rules injected ONLY when triggered by features in `input_text`."""
+    text = (input_text or "").strip()
+    if not text:
+        return []
+
+    rules: List[str] = []
+    if platform.counts_urls_as_23 and _URL_PRESENT_RE.search(text):
+        rules.append(
+            "Conditional URL Rule: Every URL in X counts as 23 characters via t.co — budget remaining characters accordingly."
+        )
+    if _OBSIDIAN_LINK_RE.search(text):
+        rules.append(
+            "Conditional Obsidian Rule: Convert any [[wikilink|label]] or [[wikilink]] into clean natural text with zero raw [[...]] brackets."
+        )
+    if _METRICS_PRESENT_RE.search(text):
+        rules.append(
+            "Conditional Numbers Rule: Preserve concrete numbers, prices, and percentages from input_text verbatim — never invent or alter figures."
+        )
+    return rules
+
+
 def build_platform_context_note(
     platform: PlatformProfile,
     persona: PersonaPreset,
     language: str = "auto",
     arabic_dialect: str = DEFAULT_ARABIC_DIALECT,
     fact_vault_text: str = "",
+    register_pack: Optional[RegisterPack] = None,
+    input_text: str = "",
+    workspace_glossary: Optional[Sequence[GlossaryEntry]] = None,
 ) -> str:
-    """Build concise platform + persona + language + dialect + Fact Vault guidance injected into prompt context."""
-    dialect = get_arabic_dialect_preset(arabic_dialect)
+    """Build concise platform + persona + language + dialect + Register Pack + conditional Glossary + Fact Vault guidance."""
+    effective_dialect = (
+        register_pack.dialect
+        if register_pack and register_pack.dialect
+        else arabic_dialect
+    )
+    dialect = get_arabic_dialect_preset(effective_dialect)
     if language == "ar":
         lang_rule = (
             f"Output Language: Write strictly in natural Arabic (العربية). "
@@ -477,6 +517,38 @@ def build_platform_context_note(
         f"Voice Persona ({persona.label}): {persona.voice_guidance} {persona.cta_style}"
     )
     lines.append(lang_rule)
+
+    if register_pack is not None:
+        from post_optimizer.core.register_packs import format_register_pack_context
+
+        lines.append("")
+        lines.append(format_register_pack_context(register_pack, platform.id))
+
+    if input_text and (
+        (register_pack is not None and register_pack.glossary)
+        or workspace_glossary
+    ):
+        from post_optimizer.core.glossary import (
+            format_glossary_for_prompt,
+            match_glossary_entries,
+            merge_glossary_entries,
+        )
+
+        merged_glossary = merge_glossary_entries(
+            pack_entries=register_pack.glossary if register_pack else None,
+            workspace_entries=workspace_glossary,
+        )
+        matched_glossary = match_glossary_entries(input_text, merged_glossary)
+        glossary_block = format_glossary_for_prompt(matched_glossary)
+        if glossary_block:
+            lines.append("")
+            lines.append(glossary_block)
+
+    conditional_lines = build_conditional_policy_lines(platform, input_text=input_text)
+    if conditional_lines:
+        lines.append("")
+        lines.extend(conditional_lines)
+
     if fact_vault_text and fact_vault_text.strip():
         lines.append("")
         lines.append(fact_vault_text.strip())

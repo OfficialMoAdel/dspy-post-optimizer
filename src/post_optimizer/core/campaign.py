@@ -38,9 +38,11 @@ from post_optimizer.models import (
     CampaignAnglePreset,
     CampaignPlan,
     CampaignPostItem,
+    GlossaryEntry,
     ModelPricing,
     PersonaPreset,
     PlatformProfile,
+    RegisterPack,
     TokenUsage,
     ValidationResult,
 )
@@ -219,6 +221,8 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
         banned_phrases: Optional[Sequence[str]] = None,
         target_parts: int = 5,
         pricing_map: Optional[Dict[str, ModelPricing]] = None,
+        register_pack: Optional[RegisterPack] = None,
+        workspace_glossary: Optional[Sequence[GlossaryEntry]] = None,
     ) -> CampaignPlan:
         self.last_usage = TokenUsage()
         brief = (source_brief or "").strip()
@@ -236,6 +240,9 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
             language=language,
             arabic_dialect=arabic_dialect,
             fact_vault_text=fact_vault_text,
+            register_pack=register_pack,
+            input_text=brief,
+            workspace_glossary=workspace_glossary,
         )
         style_text = format_style_examples(style_examples)
         per_item_budget = (

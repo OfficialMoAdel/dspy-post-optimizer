@@ -17,8 +17,10 @@ from post_optimizer.constants import (
     DEFAULT_LANGUAGE,
     DEFAULT_PERSONA_ID,
     DEFAULT_PLATFORM_ID,
+    DEFAULT_REGISTER_PACK_ID,
     DEFAULT_VOICE_STRATEGY,
     DEFAULT_WORKSPACE_ID,
+    GLOSSARY_KINDS,
 )
 from post_optimizer.core.angles import (
     PairwiseJudgeModule,
@@ -35,6 +37,11 @@ from post_optimizer.core.gepa_trainer import (
     apply_compiled_profile_to_module,
     get_profile_info,
 )
+from post_optimizer.core.glossary import (
+    format_glossary_for_prompt,
+    match_glossary_entries,
+    merge_glossary_entries,
+)
 from post_optimizer.core.hill_climbing import (
     HillClimbingOptimizer,
     SurgicalThreadOptimizer,
@@ -45,6 +52,10 @@ from post_optimizer.core.ingest import (
     ingest_markdown_text,
     ingest_uploaded_file,
     ingest_url,
+)
+from post_optimizer.core.register_packs import (
+    get_register_pack,
+    list_register_packs,
 )
 from post_optimizer.core.single_generator import TweetGeneratorModule
 from post_optimizer.core.thread_engine import (
@@ -69,8 +80,10 @@ from post_optimizer.lm_factory import (
 )
 from post_optimizer.models import (
     FactVaultEntry,
+    GlossaryEntry,
     IngestResult,
     OptimizationRecord,
+    RegisterPack,
     Workspace,
 )
 from post_optimizer.platforms import (
@@ -80,16 +93,19 @@ from post_optimizer.platforms import (
     get_platform_profile,
 )
 from post_optimizer.utils import (
+    delete_glossary_entry,
     ensure_database_migrated,
     export_database_json,
     get_workspace,
     list_facts,
+    list_glossary,
     list_workspaces,
     load_all_platform_categories,
     load_optimization_history,
     load_settings,
     save_optimization_history,
     upsert_fact,
+    upsert_glossary_entry,
     upsert_workspace,
 )
 
@@ -113,6 +129,7 @@ def _resolve_runtime_defaults(
     persona_id: Optional[str] = None,
     language: Optional[str] = None,
     arabic_dialect: Optional[str] = None,
+    register_pack_id: Optional[str] = None,
     voice_strategy: Optional[str] = None,
     model: Optional[str] = None,
     evaluator_model: Optional[str] = None,
@@ -128,6 +145,20 @@ def _resolve_runtime_defaults(
     if pid not in PLATFORM_PROFILES:
         pid = DEFAULT_PLATFORM_ID
 
+    explicit_pack = (register_pack_id or "").strip() if register_pack_id is not None else ""
+    if explicit_pack.lower() in ("none", "off"):
+        resolved_pack_id = ""
+    elif explicit_pack:
+        resolved_pack_id = explicit_pack
+    else:
+        resolved_pack_id = (
+            (workspace.default_register_pack or "").strip()
+            or str(settings.get("register_pack_id") or "").strip()
+        )
+    register_pack = get_register_pack(resolved_pack_id) if resolved_pack_id else None
+    if resolved_pack_id and register_pack is None and explicit_pack:
+        raise ValueError(f"Register pack '{resolved_pack_id}' not found.")
+
     return {
         "platform": get_platform_profile(pid),
         "persona": get_persona_preset(
@@ -136,8 +167,11 @@ def _resolve_runtime_defaults(
         "language": (language or "").strip()
         or str(settings.get("language") or DEFAULT_LANGUAGE),
         "arabic_dialect": (arabic_dialect or "").strip()
+        or (register_pack.dialect if register_pack else "")
         or workspace.default_dialect
         or str(settings.get("arabic_dialect") or DEFAULT_ARABIC_DIALECT),
+        "register_pack_id": register_pack.id if register_pack else "",
+        "register_pack": register_pack,
         "voice_strategy": (voice_strategy or "").strip()
         or str(settings.get("voice_strategy") or DEFAULT_VOICE_STRATEGY),
         "model": (model or "").strip() or str(settings.get("selected_model")),
@@ -149,6 +183,91 @@ def _resolve_runtime_defaults(
         "use_cache": bool(settings.get("use_cache", True)),
         "use_compiled_voice": bool(settings.get("use_compiled_voice", True)),
     }
+
+
+def list_register_packs_payload() -> Dict[str, Any]:
+    packs = list_register_packs()
+    return {
+        "count": len(packs),
+        "register_packs": [
+            {
+                "id": p.id,
+                "name": p.name,
+                "dialect": p.dialect,
+                "domain": p.domain,
+                "warmth_level": p.warmth_level,
+                "description": p.description,
+                "seed_corpus_count": len(p.seed_corpus),
+                "glossary_count": len(p.glossary),
+                "platforms_with_shift": sorted(p.platform_register_shifts.keys()),
+            }
+            for p in packs
+        ],
+    }
+
+
+def get_glossary_payload(
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+    register_pack_id: Optional[str] = None,
+    query_text: Optional[str] = None,
+) -> Dict[str, Any]:
+    ws = _resolve_workspace(workspace_id)
+    pack_id = (
+        (register_pack_id or "").strip()
+        if register_pack_id is not None
+        else (ws.default_register_pack or "").strip()
+    )
+    pack = get_register_pack(pack_id) if pack_id else None
+    ws_entries = list_glossary(workspace_id=ws.id)
+    merged = merge_glossary_entries(
+        pack_entries=pack.glossary if pack else None,
+        workspace_entries=ws_entries,
+    )
+    matched = match_glossary_entries(query_text, merged) if query_text else []
+    return {
+        "workspace_id": ws.id,
+        "workspace_name": ws.name,
+        "register_pack_id": pack.id if pack else "",
+        "workspace_entries_count": len(ws_entries),
+        "merged_entries_count": len(merged),
+        "workspace_entries": [e.model_dump() for e in ws_entries],
+        "merged_entries": [e.model_dump() for e in merged],
+        "matched_entries": [e.model_dump() for e in matched],
+        "matched_prompt_block": format_glossary_for_prompt(matched),
+    }
+
+
+def add_glossary_entry_payload(
+    source: str,
+    target: str,
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+    variants: Optional[Sequence[str]] = None,
+    kind: str = "prefer_arabic",
+    priority: int = 75,
+) -> Dict[str, Any]:
+    ws = _resolve_workspace(workspace_id)
+    clean_source = (source or "").strip()
+    clean_target = (target or "").strip()
+    if not clean_source or not clean_target:
+        raise ValueError("Both 'source' and 'target' are required for a glossary entry.")
+    clean_kind = kind if kind in GLOSSARY_KINDS else "prefer_arabic"
+    clean_variants = [str(v).strip() for v in (variants or []) if str(v).strip()]
+    saved = upsert_glossary_entry(
+        GlossaryEntry(
+            workspace_id=ws.id,
+            source=clean_source,
+            target=clean_target,
+            variants=clean_variants,
+            kind=clean_kind,  # type: ignore[arg-type]
+            priority=max(1, min(100, int(priority))),
+        )
+    )
+    return saved.model_dump()
+
+
+def delete_glossary_entry_payload(entry_id: int) -> Dict[str, Any]:
+    deleted = delete_glossary_entry(int(entry_id))
+    return {"id": int(entry_id), "deleted": deleted}
 
 
 def list_workspaces_payload() -> Dict[str, Any]:
@@ -165,11 +284,16 @@ def create_workspace_payload(
     active_platforms: Optional[Sequence[str]] = None,
     default_persona: str = DEFAULT_PERSONA_ID,
     default_dialect: str = DEFAULT_ARABIC_DIALECT,
+    default_register_pack: str = DEFAULT_REGISTER_PACK_ID,
 ) -> Dict[str, Any]:
     ensure_database_migrated()
     clean_name = (name or "").strip()
     if not clean_name:
         raise ValueError("Workspace name cannot be empty.")
+
+    pack_id = (default_register_pack or "").strip()
+    if pack_id and get_register_pack(pack_id) is None:
+        raise ValueError(f"Register pack '{pack_id}' not found.")
 
     existing_ids = {w.id for w in list_workspaces()}
     ws_id = slugify_workspace_id(clean_name)
@@ -190,6 +314,7 @@ def create_workspace_payload(
             active_platforms=valid_platforms,
             default_persona=default_persona,
             default_dialect=default_dialect,
+            default_register_pack=pack_id,
         )
     )
     return created.model_dump()
@@ -358,6 +483,7 @@ def _prepare_style_and_voice(
     voice_strategy: str,
     use_compiled_voice: bool,
     extra_style_examples: Optional[Sequence[str]] = None,
+    register_pack: Optional[RegisterPack] = None,
 ) -> Tuple[List[str], bool]:
     style_examples = [
         str(ex).strip() for ex in (extra_style_examples or []) if str(ex).strip()
@@ -369,6 +495,7 @@ def _prepare_style_and_voice(
             history_records=history,
             platform_id=platform_id,
             top_k=3,
+            register_pack=register_pack,
         )
         style_examples = dyn + style_examples
 
@@ -388,6 +515,7 @@ def generate_post_payload(
     persona_id: Optional[str] = None,
     language: Optional[str] = None,
     arabic_dialect: Optional[str] = None,
+    register_pack_id: Optional[str] = None,
     strategy: str = "pairwise",
     voice_strategy: Optional[str] = None,
     polish_draft: bool = False,
@@ -403,7 +531,7 @@ def generate_post_payload(
     evaluator_lm: Optional[dspy.LM] = None,
     optimizer_override: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """Generate/optimize a platform-native post headlessly with Workspace Fact Vault & Voice."""
+    """Generate/optimize a platform-native post headlessly with Workspace Fact Vault, Register Pack & Voice."""
     idea = (input_text or "").strip()
     if not idea:
         raise ValueError("input_text cannot be empty.")
@@ -415,6 +543,7 @@ def generate_post_payload(
         persona_id=persona_id,
         language=language,
         arabic_dialect=arabic_dialect,
+        register_pack_id=register_pack_id,
         voice_strategy=voice_strategy,
         model=model,
         evaluator_model=evaluator_model,
@@ -422,7 +551,9 @@ def generate_post_payload(
     )
     prof = cfg["platform"]
     persona = cfg["persona"]
+    active_pack: Optional[RegisterPack] = cfg["register_pack"]
     facts = list_facts(workspace_id=ws.id)
+    ws_glossary = list_glossary(workspace_id=ws.id)
     fact_vault_text, banned_phrases = format_fact_vault_for_prompt(facts)
     platform_ctx = build_platform_context_note(
         prof,
@@ -430,6 +561,9 @@ def generate_post_payload(
         language=cfg["language"],
         arabic_dialect=cfg["arabic_dialect"],
         fact_vault_text=fact_vault_text,
+        register_pack=active_pack,
+        input_text=idea,
+        workspace_glossary=ws_glossary,
     )
     rubrics = load_all_platform_categories(workspace_id=ws.id)
     categories = rubrics.get(prof.id, prof.default_categories)
@@ -440,6 +574,7 @@ def generate_post_payload(
         voice_strategy=cfg["voice_strategy"],
         use_compiled_voice=cfg["use_compiled_voice"],
         extra_style_examples=style_examples,
+        register_pack=active_pack,
     )
 
     adapter = get_dspy_adapter(cfg["adapter_key"])
@@ -616,6 +751,7 @@ def generate_post_payload(
         "run_id": run_id,
         "workspace_id": ws.id,
         "platform_id": prof.id,
+        "register_pack_id": cfg["register_pack_id"],
         "kind": prof.kind,
         "best_content": best_content,
         "best_score": best_score,
@@ -638,6 +774,7 @@ def generate_campaign_payload(
     persona_id: Optional[str] = None,
     language: Optional[str] = None,
     arabic_dialect: Optional[str] = None,
+    register_pack_id: Optional[str] = None,
     voice_strategy: Optional[str] = None,
     target_parts: int = 5,
     model: Optional[str] = None,
@@ -657,13 +794,16 @@ def generate_campaign_payload(
         persona_id=persona_id,
         language=language,
         arabic_dialect=arabic_dialect,
+        register_pack_id=register_pack_id,
         voice_strategy=voice_strategy,
         model=model,
         adapter_key=adapter_key,
     )
     prof = cfg["platform"]
     persona = cfg["persona"]
+    active_pack: Optional[RegisterPack] = cfg["register_pack"]
     facts = list_facts(workspace_id=ws.id)
+    ws_glossary = list_glossary(workspace_id=ws.id)
     fact_vault_text, banned_phrases = format_fact_vault_for_prompt(facts)
     merged_style, use_gepa = _prepare_style_and_voice(
         workspace=ws,
@@ -671,6 +811,7 @@ def generate_campaign_payload(
         query_text=brief,
         voice_strategy=cfg["voice_strategy"],
         use_compiled_voice=cfg["use_compiled_voice"],
+        register_pack=active_pack,
     )
 
     mod = campaign_module or MultiAngleCampaignGeneratorModule()
@@ -692,10 +833,13 @@ def generate_campaign_payload(
             fact_vault_text=fact_vault_text,
             banned_phrases=banned_phrases,
             target_parts=target_parts,
+            register_pack=active_pack,
+            workspace_glossary=ws_glossary,
         )
 
     payload = plan.model_dump()
     payload["workspace_id"] = ws.id
+    payload["register_pack_id"] = cfg["register_pack_id"]
     payload["markdown"] = export_campaign_markdown(plan)
     return payload
 
@@ -709,13 +853,14 @@ def cascade_repurpose_payload(
     persona_id: Optional[str] = None,
     language: Optional[str] = None,
     arabic_dialect: Optional[str] = None,
+    register_pack_id: Optional[str] = None,
     target_parts: int = 5,
     model: Optional[str] = None,
     adapter_key: Optional[str] = None,
     generator_lm: Optional[dspy.LM] = None,
     repurposer_module: Optional[CascadeRepurposerModule] = None,
 ) -> Dict[str, Any]:
-    """Repurpose an Anchor post into multiple target platforms concurrently with Fact Vault gating."""
+    """Repurpose an Anchor post into multiple target platforms concurrently with Fact Vault & Register Pack gating."""
     ws = _resolve_workspace(workspace_id)
     cfg = _resolve_runtime_defaults(
         ws,
@@ -723,6 +868,7 @@ def cascade_repurpose_payload(
         persona_id=persona_id,
         language=language,
         arabic_dialect=arabic_dialect,
+        register_pack_id=register_pack_id,
         model=model,
         adapter_key=adapter_key,
     )
@@ -735,7 +881,9 @@ def cascade_repurpose_payload(
     if not targets:
         raise ValueError("Provide at least one valid target platform distinct from source_platform_id.")
 
+    active_pack: Optional[RegisterPack] = cfg["register_pack"]
     facts = list_facts(workspace_id=ws.id)
+    ws_glossary = list_glossary(workspace_id=ws.id)
     fact_vault_text, banned_phrases = format_fact_vault_for_prompt(facts)
     concept = (original_concept or "").strip() or (
         "\n\n".join(anchor_content)
@@ -760,12 +908,15 @@ def cascade_repurpose_payload(
             target_parts=target_parts,
             fact_vault_text=fact_vault_text,
             banned_phrases=banned_phrases,
+            register_pack=active_pack,
+            workspace_glossary=ws_glossary,
         )
     usage = collect_lm_history_usage(snap, gen_lm, fallback_usage=mod.last_usage)
 
     return {
         "workspace_id": ws.id,
         "source_platform_id": src_prof.id,
+        "register_pack_id": cfg["register_pack_id"],
         "drafts": [d.model_dump() for d in drafts],
         "usage": usage.model_dump(),
     }

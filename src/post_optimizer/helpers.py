@@ -24,6 +24,7 @@ from post_optimizer.constants import (
     DEFAULT_PARALLEL_ANGLES,
     DEFAULT_PERSONA_ID,
     DEFAULT_PLATFORM_ID,
+    DEFAULT_REGISTER_PACK_ID,
     DEFAULT_STUDIO_MODE,
     DEFAULT_USE_COMPILED_VOICE,
     DEFAULT_VOICE_STRATEGY,
@@ -717,6 +718,7 @@ def build_settings_dict(
     optimization_strategy: str = DEFAULT_OPTIMIZATION_STRATEGY,
     active_workspace_id: str = DEFAULT_WORKSPACE_ID,
     voice_strategy: str = DEFAULT_VOICE_STRATEGY,
+    register_pack_id: str = DEFAULT_REGISTER_PACK_ID,
 ) -> Dict[str, Any]:
     return {
         "selected_model": selected_model,
@@ -738,6 +740,7 @@ def build_settings_dict(
         "optimization_strategy": optimization_strategy,
         "active_workspace_id": active_workspace_id,
         "voice_strategy": voice_strategy,
+        "register_pack_id": register_pack_id,
     }
 
 

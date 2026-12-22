@@ -23,6 +23,7 @@ from post_optimizer.constants import (
     DEFAULT_PATIENCE,
     DEFAULT_PERSONA_ID,
     DEFAULT_PLATFORM_ID,
+    DEFAULT_REGISTER_PACK_ID,
     DEFAULT_STUDIO_MODE,
     DEFAULT_THREAD_LENGTH,
     DEFAULT_USE_CACHE,
@@ -33,6 +34,7 @@ from post_optimizer.constants import (
 from post_optimizer.models import (
     CategoryConfig,
     FactVaultEntry,
+    GlossaryEntry,
     OptimizationRecord,
     TokenUsage,
     Workspace,
@@ -46,11 +48,13 @@ class SessionStateManager:
     STATE_DEFAULTS: Dict[str, Any] = {
         "active_workspace_id": DEFAULT_WORKSPACE_ID,
         "fact_vault_entries": [],
+        "glossary_entries": [],
         "platform_id": DEFAULT_PLATFORM_ID,
         "active_platforms": list(DEFAULT_ACTIVE_PLATFORMS),
         "persona_id": DEFAULT_PERSONA_ID,
         "language": DEFAULT_LANGUAGE,
         "arabic_dialect": DEFAULT_ARABIC_DIALECT,
+        "register_pack_id": DEFAULT_REGISTER_PACK_ID,
         "studio_mode": DEFAULT_STUDIO_MODE,
         "optimization_strategy": DEFAULT_OPTIMIZATION_STRATEGY,
         "voice_strategy": DEFAULT_VOICE_STRATEGY,
@@ -118,6 +122,7 @@ class SessionStateManager:
         optimization_history: List[OptimizationRecord],
         settings: Dict[str, Any],
         fact_vault_entries: List[FactVaultEntry] | None = None,
+        glossary_entries: List[GlossaryEntry] | None = None,
     ) -> None:
         if "platform_categories" not in st.session_state:
             st.session_state.platform_categories = copy.deepcopy(platform_categories)
@@ -127,6 +132,8 @@ class SessionStateManager:
             st.session_state.optimization_history = list(optimization_history)
         if "fact_vault_entries" not in st.session_state:
             st.session_state.fact_vault_entries = list(fact_vault_entries or [])
+        if "glossary_entries" not in st.session_state:
+            st.session_state.glossary_entries = list(glossary_entries or [])
 
         setting_keys = [
             ("active_workspace_id", DEFAULT_WORKSPACE_ID),
@@ -148,6 +155,7 @@ class SessionStateManager:
             ("persona_id", DEFAULT_PERSONA_ID),
             ("language", DEFAULT_LANGUAGE),
             ("arabic_dialect", DEFAULT_ARABIC_DIALECT),
+            ("register_pack_id", DEFAULT_REGISTER_PACK_ID),
             ("studio_mode", DEFAULT_STUDIO_MODE),
             ("optimization_strategy", DEFAULT_OPTIMIZATION_STRATEGY),
             ("voice_strategy", DEFAULT_VOICE_STRATEGY),
@@ -157,6 +165,7 @@ class SessionStateManager:
             "input_history",
             "optimization_history",
             "fact_vault_entries",
+            "glossary_entries",
         }
         for key, fallback in setting_keys:
             skip_keys.add(key)
@@ -175,6 +184,7 @@ class SessionStateManager:
         input_history: List[str],
         optimization_history: List[OptimizationRecord],
         fact_vault_entries: List[FactVaultEntry],
+        glossary_entries: List[GlossaryEntry] | None = None,
     ) -> None:
         """Swap isolated workspace state cleanly when switching brands/clients."""
         active_plats = list(workspace.active_platforms or DEFAULT_ACTIVE_PLATFORMS)
@@ -186,10 +196,12 @@ class SessionStateManager:
         st.session_state.platform_id = next_pid
         st.session_state.persona_id = workspace.default_persona
         st.session_state.arabic_dialect = workspace.default_dialect
+        st.session_state.register_pack_id = workspace.default_register_pack
         st.session_state.platform_categories = copy.deepcopy(platform_categories)
         st.session_state.input_history = list(input_history)
         st.session_state.optimization_history = list(optimization_history)
         st.session_state.fact_vault_entries = list(fact_vault_entries)
+        st.session_state.glossary_entries = list(glossary_entries or [])
         st.session_state.last_ingest_result = None
         st.session_state.campaign_plan = None
         cls.reset_optimization_state()

@@ -45,6 +45,7 @@ from post_optimizer.models import (
     CascadeOutputRecord,
     CategoryConfig,
     FactVaultEntry,
+    GlossaryEntry,
     MigrationReport,
     OptimizationRecord,
     VoiceProfileRecord,
@@ -223,6 +224,18 @@ def delete_fact(fact_id: int) -> bool:
     return get_database().delete_fact(fact_id)
 
 
+def list_glossary(workspace_id: str = DEFAULT_WORKSPACE_ID) -> List[GlossaryEntry]:
+    return get_database().list_glossary(workspace_id=workspace_id)
+
+
+def upsert_glossary_entry(entry: GlossaryEntry) -> GlossaryEntry:
+    return get_database().upsert_glossary_entry(entry)
+
+
+def delete_glossary_entry(entry_id: int) -> bool:
+    return get_database().delete_glossary_entry(entry_id)
+
+
 def get_fact_vault_context(
     workspace_id: str = DEFAULT_WORKSPACE_ID,
 ) -> Tuple[str, List[str]]:
@@ -283,6 +296,9 @@ __all__ = [
     "list_facts",
     "upsert_fact",
     "delete_fact",
+    "list_glossary",
+    "upsert_glossary_entry",
+    "delete_glossary_entry",
     "get_fact_vault_context",
     "upsert_voice_profile_record",
     "list_voice_profile_records",
