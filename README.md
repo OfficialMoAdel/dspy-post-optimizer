@@ -1,4 +1,4 @@
-# DSPy Social Content Optimizer (`dspy-post-optimizer` v0.13.0)
+# DSPy Social Content Optimizer (`dspy-post-optimizer` v0.13.1)
 
 محرك متكامل لتحسين وتوليد محتوى منصات التواصل الاجتماعي بالاعتماد على **DSPy 3.5** و**GEPA** و**SQLite (WAL)** و**محرك النبرة واللهجة البشرية (`Register & Dialect Engine`)** عبر **OpenRouter**، معمارياً مفصول بالكامل عن الواجهة (`Zero-Streamlit Core` وبدون `scikit-learn`) ويوفّر ثلاث طرق للاستخدام فوق نفس المحرك: **واجهة Content Studio (Streamlit)**، و**واجهة سطر أوامر (`CLI`)**، و**خادم `MCP` عبر `STDIO`** لبيئات التطوير و**Obsidian**.
 
@@ -56,13 +56,13 @@ dspy-post-optimizer/
 ├── .env.example                  # قالب متغيرات البيئة
 ├── .gitignore
 ├── PLAN.md                       # خطة التطوير (Phase 4 & 5 مكتملة + قائمة الأفكار المؤجلة)
-├── pyproject.toml                # إعدادات الحزمة (0.13.0)، نقاط دخول CLI/MCP، ruff و pytest
+├── pyproject.toml                # إعدادات الحزمة (0.13.1)، نقاط دخول CLI/MCP، ruff و pytest
 ├── README.md
 ├── uv.lock
 │
 ├── src/
 │   └── post_optimizer/
-│       ├── __init__.py           # الإصدار الحالي (0.13.0)
+│       ├── __init__.py           # الإصدار الحالي (0.13.1)
 │       ├── constants.py          # الثوابت، الكليشيهات، درجات الدفء، وإعدادات المنصات والمسارات
 │       ├── models.py             # نماذج Pydantic (Workspaces, FactVault, RegisterPack, WarmthPreset, DriftReport...)
 │       ├── platforms.py          # قواعد المنصات الـ 6، الشخصيات، الـ 5 لهجات، ومقياس الدفء التفاعلي
@@ -114,7 +114,7 @@ dspy-post-optimizer/
 │   ├── backups/                  # نسخ احتياطية قبل الترحيل
 │   └── compiled_profiles/        # ملفات صوت GEPA المعزولة لكل Workspace/Platform
 │
-└── tests/                        # 177 اختباراً آلياً بدون إنترنت (Offline)
+└── tests/                        # 193 اختباراً آلياً بدون إنترنت (Offline)
     ├── test_structure.py
     ├── test_phase0_core.py
     ├── test_phase0_ui_and_storage.py
@@ -127,7 +127,8 @@ dspy-post-optimizer/
     ├── test_phase3_cli_mcp.py
     ├── test_phase4_register_engine.py
     ├── test_phase5_packs_dial.py
-    └── test_phase5_personal_pack.py
+    ├── test_phase5_personal_pack.py
+    └── test_phase6_hardening.py
 ```
 
 ---
@@ -260,7 +261,7 @@ uv run post-optimizer export --out ./post_optimizer_backup.json
 uv run ruff check .
 uv run pytest -v
 ```
-تضم الحزمة حالياً **177 اختباراً آلياً** تعمل بالكامل بدون اتصال إنترنت (`Offline`) وتغطي المحرك، التخزين (`SQLite v3`)، الـ 5 حزم المدمجة (`Register Packs`)، استخراج البصمة الشخصية (`Personal Dialect Pack`)، مقياس الدفء (`Warmth Dial`)، `TF-IDF Cosine`، `Preferred Glossary`، رادار الانزلاق الهجين (`Drift Gate`)، SSRF، الحملات، الواجهة (`AppTest`)، الـ CLI (`doctor` و`packs extract|delete` و`--warmth` و`--debug-prompt`)، خادم MCP، وتقييم المقارنة المزدوج (`Dual-Domain A/B Benchmark`).
+تضم الحزمة حالياً **193 اختباراً آلياً** تعمل بالكامل بدون اتصال إنترنت (`Offline`) وتغطي المحرك، التخزين (`SQLite v3`)، الـ 5 حزم المدمجة (`Register Packs`)، استخراج البصمة الشخصية (`Personal Dialect Pack`)، مقياس الدفء (`Warmth Dial`)، `TF-IDF Cosine`، `Preferred Glossary`، رادار الانزلاق الهجين (`Drift Gate`)، SSRF، الحملات، الواجهة (`AppTest`)، الـ CLI (`doctor` و`packs extract|delete` و`--warmth` و`--debug-prompt`)، خادم MCP، وتقييم المقارنة المزدوج (`Dual-Domain A/B Benchmark`)، واختبارات تصلّب المراجعة الشاملة (`Phase 6`).
 
 ---
 
@@ -269,5 +270,6 @@ uv run pytest -v
 راجع ملف [`PLAN.md`](./PLAN.md) لمتابعة التفاصيل وقائمة الأفكار المؤجلة (`Deferred / Draft Backlog`):
 * **Phase 0 – Phase 3 (`v8` – `v11`):** مكتملة `[x]` — المحرك المنفصل، `Pairwise 3-Angle`، `Creator Mode`، `SQLite WAL`، `Workspaces`، `Fact Vault`، `Voice Learning + GEPA`، `Content Ingest`، `Weekly Campaigns`، `CLI`، و`MCP Server`.
 * **Phase 4 (`v12`):** مكتملة `[x]` — محرك النبرة واللهجة البشرية (`Register & Dialect Engine`): `Pluggable Register Packs`، استرجاع `TF-IDF Cosine` الخالص مع `Seed Corpus`، `Preferred Glossary` وحماية `Code-Switching`، رادار الانزلاق الهجين (`Hybrid Drift Gate` بتكلفة `$0`)، وأدوات التشخيص (`doctor` و`--debug-prompt` / `--show-examples`).
-* **Phase 5 (`v13`):** مكتملة `[x]` — توسيع الحزم المدمجة إلى 5 حزم (`white_arabic_tech`، `gulf_tech_business`، `levantine_creator` + اللهجة الشامية وتعميم Drift Gate للعاميات)، مقياس الدفء التفاعلي (`Warmth / Register Dial` بـ 4 درجات)، ومستخرج البصمة الشخصية (`Personal Dialect Pack` من 3–10 بوستات سابقة) مع **177 اختباراً ناجحاً**.
+* **Phase 5 (`v13`):** مكتملة `[x]` — توسيع الحزم المدمجة إلى 5 حزم (`white_arabic_tech`، `gulf_tech_business`، `levantine_creator` + اللهجة الشامية وتعميم Drift Gate للعاميات)، مقياس الدفء التفاعلي (`Warmth / Register Dial` بـ 4 درجات)، ومستخرج البصمة الشخصية (`Personal Dialect Pack` من 3–10 بوستات سابقة).
+* **Phase 6 (`v0.13.1`):** مكتملة `[x]` — تصلّب المحرك ومعالجة ملاحظات المراجعة الشاملة (`Pass 1` & `Pass 2` + فحص الحزم المدمجة الخمس): حدود كلمات مستخرج اللهجة، `Drift Gate` في الثريد والكاروسيل، تناسق `language="en"` و`Warmth Dial`، محاسبة توكنز وتكلفة محاولات الإصلاح، تطبيع العربية في الكلمات الممنوعة، معايرة وكاش `4-gram`، تقليص كتابات SQLite وتنظيف المراجع، تصلّب SSRF والبث المقيّد في `Ingest`، وتصلّب `CLI` و`MCP` والواجهة مع **193 اختباراً ناجحاً**.
 * **المؤجل (`Deferred / Draft`):** المترجم الثقافي الصامت داخل `Ingest` (`Think Global, Speak Local`)، تدريب موسّع لـ `4-gram` (عند الحاجة الميدانية فقط)، وبوابة قرار التوزيع (`SaaS Decision Gate` بعد الاختبار مع 20 مستخدماً فعلياً).

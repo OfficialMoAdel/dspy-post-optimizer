@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dspy-post-optimizer"
-version = "0.13.0"
+version = "0.13.1"
 description = "Multi-platform social content optimizer powered by DSPy 3.5, GEPA, Streamlit, CLI, and MCP."
 requires-python = ">=3.10,<3.15"
 dependencies = [
