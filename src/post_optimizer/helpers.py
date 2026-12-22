@@ -450,19 +450,32 @@ def detect_ai_slop(
 def render_ai_slop_highlighted_html(
     text: str,
     extra_phrases: Optional[Sequence[str]] = None,
+    anti_bot_patterns: Optional[Sequence[str]] = None,
+    formal_drift_markers: Optional[Sequence[str]] = None,
+    over_colloquial_markers: Optional[Sequence[str]] = None,
 ) -> Tuple[str, List[str]]:
     """
-    Escape `text` safely for HTML and highlight detected Arabic/English AI-slop clichés
-    using `<mark class="slop-mark">...</mark>`. Returns (safe_html, matched_phrases).
+    Escape `text` safely for HTML and highlight:
+    - Structural anti-bot patterns (`<mark class="bot-pattern-mark">`)
+    - Arabic/English AI-slop clichés & banned phrases (`<mark class="slop-mark">`)
+    - Formal-drift markers inside colloquial packs (`<mark class="drift-mark">`)
+    - Over-colloquial / pushy hype markers (`<mark class="colloquial-mark">`)
+    Returns `(safe_html, matched_phrases)`.
     """
     if not text:
         return "", []
+
+    from post_optimizer.core.drift_gate import (
+        _MSA_RELATIVE_RE,
+        DEFAULT_ANTI_BOT_PATTERNS,
+        _compile_arabic_tolerant_pattern,
+    )
 
     catalog: List[str] = list(AI_SLOP_PHRASES_AR) + list(AI_SLOP_PHRASES_EN)
     if extra_phrases:
         catalog.extend(extra_phrases)
 
-    # Deduplicate and sort longest-first so multi-word phrases match before single words
+    # Deduplicate exact phrases longest-first
     deduped: List[str] = []
     seen: set[str] = set()
     for item in catalog:
@@ -472,24 +485,91 @@ def render_ai_slop_highlighted_html(
             deduped.append(cleaned)
     deduped.sort(key=len, reverse=True)
 
-    if not deduped:
+    # Collect non-overlapping spans with priority: bot-pattern > slop-mark > drift-mark
+    spans: List[Tuple[int, int, str, str]] = []
+
+    def _add_match(start: int, end: int, css_cls: str, tooltip: str) -> None:
+        if end <= start:
+            return
+        for s_start, s_end, _, _ in spans:
+            if not (end <= s_start or start >= s_end):
+                return
+        spans.append((start, end, css_cls, tooltip))
+
+    # 1. Structural anti-bot patterns (pass empty list [] to disable, None uses defaults)
+    bot_list = (
+        list(anti_bot_patterns)
+        if anti_bot_patterns is not None
+        else list(DEFAULT_ANTI_BOT_PATTERNS)
+    )
+    for pat in bot_list:
+        for m in _compile_arabic_tolerant_pattern(pat).finditer(text):
+            _add_match(
+                m.start(),
+                m.end(),
+                "bot-pattern-mark",
+                "Anti-bot structural template — rewrite directly",
+            )
+
+    # 2. Classic AI-slop / banned phrases
+    if deduped:
+        sub_patterns = [_phrase_pattern(p).pattern for p in deduped]
+        combined = re.compile("|".join(f"(?:{pat})" for pat in sub_patterns), re.IGNORECASE)
+        for m in combined.finditer(text):
+            _add_match(
+                m.start(),
+                m.end(),
+                "slop-mark",
+                "AI cliché — consider rewriting",
+            )
+
+    # 3. Formal-drift markers + repeated الذي/التي (only when active colloquial pack passes markers)
+    if formal_drift_markers:
+        for marker in formal_drift_markers:
+            for m in _compile_arabic_tolerant_pattern(marker).finditer(text):
+                _add_match(
+                    m.start(),
+                    m.end(),
+                    "drift-mark",
+                    "Formal MSA drift — consider warmer phrasing",
+                )
+        rel_matches = list(_MSA_RELATIVE_RE.finditer(text))
+        if len(rel_matches) >= 2:
+            for m in rel_matches:
+                _add_match(
+                    m.start(),
+                    m.end(),
+                    "drift-mark",
+                    "Repeated formal relative pronoun — consider اللي",
+                )
+
+    # 4. Over-colloquial / hype markers (soft warning highlight)
+    if over_colloquial_markers:
+        for marker in over_colloquial_markers:
+            for m in _compile_arabic_tolerant_pattern(marker).finditer(text):
+                _add_match(
+                    m.start(),
+                    m.end(),
+                    "colloquial-mark",
+                    "Over-colloquial / pushy hype — keep tone calm",
+                )
+
+    if not spans:
         return html.escape(text), []
 
-    sub_patterns = [_phrase_pattern(p).pattern for p in deduped]
-    combined = re.compile("|".join(f"(?:{pat})" for pat in sub_patterns), re.IGNORECASE)
+    spans.sort(key=lambda item: item[0])
 
     out_chunks: List[str] = []
     matched: List[str] = []
     matched_seen: set[str] = set()
     last_end = 0
 
-    for match in combined.finditer(text):
-        start, end = match.span()
+    for start, end, css_cls, tooltip in spans:
         if start > last_end:
             out_chunks.append(html.escape(text[last_end:start]))
         seg = text[start:end]
         out_chunks.append(
-            f'<mark class="slop-mark" title="AI cliché — consider rewriting">{html.escape(seg)}</mark>'
+            f'<mark class="{css_cls}" title="{html.escape(tooltip)}">{html.escape(seg)}</mark>'
         )
         key = seg.lower()
         if key not in matched_seen:

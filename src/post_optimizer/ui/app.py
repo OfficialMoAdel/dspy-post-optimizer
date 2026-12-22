@@ -787,6 +787,7 @@ def main() -> None:
             default_platform_id=active_platform.id,
             campaign_plan=st.session_state.get("campaign_plan"),
             banned_phrases=banned_phrases,
+            register_pack=active_register_pack,
         )
         if campaign_trigger is not None:
             brief_txt, camp_pid, chosen_angles = campaign_trigger
@@ -1197,6 +1198,7 @@ def main() -> None:
                             selected_angle_index=st.session_state.selected_angle_index,
                             steer_disabled=st.session_state.optimization_running,
                             banned_phrases=banned_phrases,
+                            register_pack=active_register_pack,
                         )
                     )
 
@@ -1312,6 +1314,7 @@ def main() -> None:
                                         style_examples=style_examples,
                                         locked_prefix=locked_prefix,
                                         banned_phrases=banned_phrases,
+                                        register_pack=active_register_pack,
                                     )
                                 steer_usage = collect_lm_history_usage(
                                     snap,
@@ -1543,6 +1546,7 @@ def main() -> None:
                     enable_streaming=enable_streaming,
                     banned_phrases=banned_phrases,
                     pricing_map=pricing_map,
+                    register_pack=active_register_pack,
                 )
             elif optimization_strategy == "pairwise":
                 pairwise_explorer = ParallelAngleExplorerModule()
@@ -1567,6 +1571,7 @@ def main() -> None:
                     polish_draft=polish_draft,
                     banned_phrases=banned_phrases,
                     pricing_map=pricing_map,
+                    register_pack=active_register_pack,
                 )
             else:
                 gen_mod = TweetGeneratorModule(platform=active_platform)
@@ -1597,6 +1602,7 @@ def main() -> None:
                     polish_draft=polish_draft,
                     banned_phrases=banned_phrases,
                     pricing_map=pricing_map,
+                    register_pack=active_register_pack,
                 )
 
             manager = OptimizationManager(optimizer)

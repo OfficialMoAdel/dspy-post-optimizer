@@ -26,6 +26,7 @@ from post_optimizer.models import (
     EvaluationResult,
     FailedAttempt,
     PlatformProfile,
+    RegisterPack,
     TokenUsage,
     ValidationResult,
 )
@@ -90,6 +91,7 @@ class TweetGeneratorModule(dspy.Module):
         banned_phrases: Optional[Sequence[str]] = None,
         on_stream_chunk: Optional[Callable[[str], None]] = None,
         enable_streaming: bool = False,
+        register_pack: Optional[RegisterPack] = None,
     ) -> str:
         self.last_usage = TokenUsage()
         try:
@@ -140,7 +142,10 @@ class TweetGeneratorModule(dspy.Module):
                 self.last_usage = self.last_usage + extract_prediction_usage(pred)
                 post = clean_tweet_text(str(getattr(pred, "improved_tweet", "")))
                 val = PostValidator.validate_single(
-                    post, platform=self.platform, banned_phrases=banned_phrases
+                    post,
+                    platform=self.platform,
+                    banned_phrases=banned_phrases,
+                    register_pack=register_pack,
                 )
                 last_validation = val
 

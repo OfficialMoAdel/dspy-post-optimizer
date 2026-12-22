@@ -549,3 +549,22 @@ class RegisterPack(BaseModel):
     seed_corpus: List[SeedCorpusPair] = Field(default_factory=list)
     glossary: List[GlossaryEntry] = Field(default_factory=list)
     drift_rules: DriftRulesConfig = Field(default_factory=DriftRulesConfig)
+
+
+class DriftReport(BaseModel):
+    """Structured result from the zero-cost Hybrid Anti-Bot & Formal-Drift Gate (Phase 4.4)."""
+
+    is_clean: bool = True
+    anti_bot_matches: List[str] = Field(default_factory=list)
+    formal_drift_matches: List[str] = Field(default_factory=list)
+    formal_drift_count: int = 0
+    over_colloquial_matches: List[str] = Field(default_factory=list)
+    anglicism_matches: List[str] = Field(default_factory=list)
+    arabic_char_count: int = 0
+    ngram_applied: bool = False
+    egyptian_prob: Optional[float] = None
+    ngram_margin: Optional[float] = None
+    errors: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+    repair_hint: str = ""
+    highlighted_spans: List[str] = Field(default_factory=list)

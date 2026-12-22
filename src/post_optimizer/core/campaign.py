@@ -334,6 +334,7 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
                     expected_count=None,
                     custom_max_chars=per_item_budget,
                     banned_phrases=banned_phrases,
+                    register_pack=register_pack,
                 )
                 if not val.is_valid and self.repair_attempts > 0:
                     repaired_parts, repaired_vis, repair_val = self._repair_multi(
@@ -343,6 +344,7 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
                         feedback=val.feedback_line(),
                         active_lm=active_lm,
                         banned_phrases=banned_phrases,
+                        register_pack=register_pack,
                     )
                     if repair_val.is_valid:
                         cleaned_parts = repaired_parts
@@ -384,6 +386,7 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
                     platform=prof,
                     custom_max_chars=per_item_budget,
                     banned_phrases=banned_phrases,
+                    register_pack=register_pack,
                 )
                 if not val.is_valid and self.repair_attempts > 0:
                     repaired_txt, repaired_vis, repair_val = self._repair_single(
@@ -393,6 +396,7 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
                         feedback=val.feedback_line(),
                         active_lm=active_lm,
                         banned_phrases=banned_phrases,
+                        register_pack=register_pack,
                     )
                     if repair_val.is_valid:
                         text = repaired_txt
@@ -460,6 +464,7 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
         feedback: str,
         active_lm: Any,
         banned_phrases: Optional[Sequence[str]] = None,
+        register_pack: Optional[RegisterPack] = None,
     ) -> Tuple[str, str, ValidationResult]:
         kwargs = dict(ex.inputs())
         kwargs["platform_context"] = (
@@ -483,6 +488,7 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
                     platform=prof,
                     custom_max_chars=per_item_budget,
                     banned_phrases=banned_phrases,
+                    register_pack=register_pack,
                 ),
             )
         except Exception as exc:
@@ -504,6 +510,7 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
         feedback: str,
         active_lm: Any,
         banned_phrases: Optional[Sequence[str]] = None,
+        register_pack: Optional[RegisterPack] = None,
     ) -> Tuple[List[str], str, ValidationResult]:
         kwargs = dict(ex.inputs())
         kwargs["platform_context"] = (
@@ -532,6 +539,7 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
                     expected_count=None,
                     custom_max_chars=per_item_budget,
                     banned_phrases=banned_phrases,
+                    register_pack=register_pack,
                 ),
             )
         except Exception as exc:

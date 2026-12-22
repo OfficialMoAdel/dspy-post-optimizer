@@ -109,6 +109,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                     "default": "x_single",
                 },
                 "workspace_id": {"type": "string", "default": DEFAULT_WORKSPACE_ID},
+                "register_pack_id": {"type": "string"},
                 "extra_banned_phrases": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -337,6 +338,7 @@ class PostOptimizerMCPServer:
             platform_id=str(args.get("platform_id") or "x_single"),
             workspace_id=str(args.get("workspace_id") or DEFAULT_WORKSPACE_ID),
             extra_banned_phrases=args.get("extra_banned_phrases") or [],
+            register_pack_id=args.get("register_pack_id"),
         )
 
     @staticmethod

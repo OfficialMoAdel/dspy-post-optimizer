@@ -35,6 +35,7 @@ from post_optimizer.models import (
     PairwiseMatchup,
     PairwiseRunResult,
     PlatformProfile,
+    RegisterPack,
     TokenUsage,
 )
 from post_optimizer.platforms import get_platform_profile
@@ -172,6 +173,7 @@ class ParallelAngleExplorerModule(dspy.Module):
         strip_numbering: bool = False,
         repair_invalid: bool = True,
         banned_phrases: Optional[Sequence[str]] = None,
+        register_pack: Optional[RegisterPack] = None,
     ) -> Tuple[List[Dict[str, str]], List[Tuple[str, str]], List[Tuple[str, str]]]:
         """Generate 3 angles in parallel, validate through PostValidator, and optionally repair invalid ones."""
         self.last_usage = TokenUsage()
@@ -239,6 +241,7 @@ class ParallelAngleExplorerModule(dspy.Module):
                 custom_max_chars=max_chars,
                 strip_numbering=strip_numbering,
                 banned_phrases=banned_phrases,
+                register_pack=register_pack,
             )
 
             # One lightweight deterministic repair pass if a parallel angle overflowed/had preamble
@@ -280,6 +283,7 @@ class ParallelAngleExplorerModule(dspy.Module):
                         custom_max_chars=max_chars,
                         strip_numbering=strip_numbering,
                         banned_phrases=banned_phrases,
+                        register_pack=register_pack,
                     )
                     if rep_val.is_valid:
                         post_text = rep_text
@@ -316,6 +320,7 @@ class ParallelAngleExplorerModule(dspy.Module):
         platform: Optional[PlatformProfile] = None,
         strip_numbering: bool = False,
         banned_phrases: Optional[Sequence[str]] = None,
+        register_pack: Optional[RegisterPack] = None,
     ) -> Tuple[str, List[Dict[str, str]]]:
         target_platform = platform or PlatformProfile(
             id="x_single" if counts_urls_as_23 else "custom",
@@ -338,6 +343,7 @@ class ParallelAngleExplorerModule(dspy.Module):
             strip_numbering=strip_numbering,
             repair_invalid=False,
             banned_phrases=banned_phrases,
+            register_pack=register_pack,
         )
 
         pool = valid_drafts or fallback_non_empty
@@ -380,6 +386,7 @@ class ParallelAngleExplorerModule(dspy.Module):
             custom_max_chars=max_chars,
             strip_numbering=strip_numbering,
             banned_phrases=banned_phrases,
+            register_pack=register_pack,
         )
         if best_val.is_valid:
             return best_post, candidates_meta
@@ -419,6 +426,7 @@ class PairwiseTournamentOptimizer:
         banned_phrases: Optional[Sequence[str]] = None,
         pricing_map: Optional[Dict[str, ModelPricing]] = None,
         on_status: Optional[Callable[[str], None]] = None,
+        register_pack: Optional[RegisterPack] = None,
     ):
         self.angle_explorer = angle_explorer
         self.pairwise_judge = pairwise_judge
@@ -435,6 +443,7 @@ class PairwiseTournamentOptimizer:
         self.banned_phrases = list(banned_phrases) if banned_phrases else []
         self.pricing_map = pricing_map
         self.on_status = on_status
+        self.register_pack = register_pack
 
     def _emit_status(self, message: str) -> None:
         if self.on_status is not None:
@@ -469,6 +478,7 @@ class PairwiseTournamentOptimizer:
                 strip_numbering=False,
                 repair_invalid=True,
                 banned_phrases=self.banned_phrases,
+                register_pack=self.register_pack,
             )
         gen_usage = collect_lm_history_usage(
             snap_gen,

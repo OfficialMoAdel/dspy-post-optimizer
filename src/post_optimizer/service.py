@@ -4,11 +4,18 @@ Provides clean, JSON-serializable operations over the decoupled Core Engine and 
 persistence layer so CLI, MCP server, scripts, and future APIs share one single source of truth.
 """
 
+import os
+import socket
+import sys
+import time
+import urllib.error
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import dspy
+from dotenv import dotenv_values
 
 from post_optimizer.constants import (
     DEFAULT_ACTIVE_PLATFORMS,
@@ -20,7 +27,9 @@ from post_optimizer.constants import (
     DEFAULT_REGISTER_PACK_ID,
     DEFAULT_VOICE_STRATEGY,
     DEFAULT_WORKSPACE_ID,
+    ENV_FILE,
     GLOSSARY_KINDS,
+    OPENROUTER_API_BASE,
 )
 from post_optimizer.core.angles import (
     PairwiseJudgeModule,
@@ -32,6 +41,7 @@ from post_optimizer.core.campaign import (
     export_campaign_markdown,
 )
 from post_optimizer.core.cascade import CascadeRepurposerModule
+from post_optimizer.core.drift_gate import evaluate_drift
 from post_optimizer.core.evaluator import ThreadEvaluatorModule, TweetEvaluatorModule
 from post_optimizer.core.gepa_trainer import (
     apply_compiled_profile_to_module,
@@ -76,6 +86,7 @@ from post_optimizer.helpers import (
 from post_optimizer.lm_factory import (
     create_evaluator_lm,
     create_isolated_lm,
+    get_api_key_fingerprint,
     get_dspy_adapter,
 )
 from post_optimizer.models import (
@@ -96,6 +107,7 @@ from post_optimizer.utils import (
     delete_glossary_entry,
     ensure_database_migrated,
     export_database_json,
+    get_database,
     get_workspace,
     list_facts,
     list_glossary,
@@ -358,15 +370,218 @@ def add_fact_payload(
     return saved.model_dump()
 
 
+def _build_debug_context(
+    *,
+    platform_id: str,
+    register_pack: Optional[RegisterPack],
+    query_text: str,
+    workspace_glossary: Sequence[GlossaryEntry],
+    style_examples: Sequence[str],
+    fact_vault_text: str,
+    platform_context: str,
+    platform_contexts_by_target: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Assemble transparent prompt-debug telemetry (for CLI --debug-prompt / --show-examples)."""
+    from post_optimizer.core.register_packs import get_platform_register_shift
+
+    merged_gl = merge_glossary_entries(
+        pack_entries=register_pack.glossary if register_pack else None,
+        workspace_entries=workspace_glossary,
+    )
+    matched_gl = match_glossary_entries(query_text, merged_gl) if query_text else []
+    payload: Dict[str, Any] = {
+        "register_pack_id": register_pack.id if register_pack else "",
+        "register_pack_name": register_pack.name if register_pack else "",
+        "platform_shift": (
+            get_platform_register_shift(register_pack, platform_id)
+            if register_pack
+            else ""
+        ),
+        "matched_glossary": [e.model_dump() for e in matched_gl],
+        "style_examples": list(style_examples),
+        "fact_vault_text": fact_vault_text,
+        "platform_context": platform_context,
+    }
+    if platform_contexts_by_target is not None:
+        payload["platform_contexts_by_target"] = dict(platform_contexts_by_target)
+    return payload
+
+
+def doctor_payload(
+    live_check: bool = False,
+    model: Optional[str] = None,
+    adapter_key: Optional[str] = None,
+    check_network: bool = True,
+    live_lm: Optional[dspy.LM] = None,
+) -> Dict[str, Any]:
+    """
+    Isolated environment & runtime diagnostics (Python, DSPy, SQLite WAL, Register Packs,
+    OPENROUTER_API_KEY source without leaking the secret, DNS/HTTPS reachability, optional live call).
+    """
+    checks: Dict[str, Dict[str, Any]] = {}
+
+    checks["runtime"] = {
+        "ok": True,
+        "python_version": sys.version.split()[0],
+        "dspy_version": str(getattr(dspy, "__version__", "unknown")),
+    }
+
+    try:
+        ensure_database_migrated()
+        db = get_database()
+        journal_mode = db.get_journal_mode()
+        schema_version = db.get_meta("schema_version") or "unknown"
+        workspaces = db.list_workspaces()
+        total_facts = sum(len(db.list_facts(w.id)) for w in workspaces)
+        total_glossary = sum(len(db.list_glossary(w.id)) for w in workspaces)
+        total_runs = sum(len(db.list_runs(w.id)) for w in workspaces)
+        checks["database"] = {
+            "ok": journal_mode == "wal",
+            "db_path": db.db_path,
+            "journal_mode": journal_mode,
+            "schema_version": schema_version,
+            "workspaces_count": len(workspaces),
+            "facts_count": total_facts,
+            "glossary_count": total_glossary,
+            "runs_count": total_runs,
+        }
+    except Exception as exc:
+        checks["database"] = {"ok": False, "error": str(exc)}
+
+    try:
+        packs = list_register_packs()
+        checks["register_packs"] = {
+            "ok": len(packs) >= 1,
+            "count": len(packs),
+            "pack_ids": [p.id for p in packs],
+        }
+    except Exception as exc:
+        checks["register_packs"] = {"ok": False, "error": str(exc), "count": 0, "pack_ids": []}
+
+    env_vals = dotenv_values(ENV_FILE) if ENV_FILE.exists() else {}
+    file_key_present = bool((env_vals.get("OPENROUTER_API_KEY") or "").strip())
+    env_key_present = bool((os.getenv("OPENROUTER_API_KEY") or "").strip())
+    key_source = (
+        "env_file"
+        if file_key_present
+        else ("env_var" if env_key_present else "missing")
+    )
+    key_ok = key_source != "missing"
+    checks["api_key"] = {
+        "ok": key_ok,
+        "configured": key_ok,
+        "source": key_source,
+        "env_file_exists": ENV_FILE.exists(),
+        "fingerprint": get_api_key_fingerprint() if key_ok else "missing",
+    }
+
+    if check_network:
+        dns_ok = False
+        dns_detail = ""
+        try:
+            infos = socket.getaddrinfo("openrouter.ai", 443)
+            dns_ok = bool(infos)
+            dns_detail = str(infos[0][4][0]) if infos else ""
+        except OSError as exc:
+            dns_detail = str(exc)
+
+        https_ok = False
+        https_status: Optional[int] = None
+        https_detail = ""
+        if dns_ok:
+            req = urllib.request.Request(
+                f"{OPENROUTER_API_BASE}/models",
+                method="GET",
+                headers={"User-Agent": "post-optimizer-doctor"},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    https_status = int(getattr(resp, "status", 200))
+                    https_ok = 200 <= https_status < 500
+            except urllib.error.HTTPError as exc:
+                https_status = int(exc.code)
+                https_ok = 200 <= https_status < 500
+                https_detail = str(exc.reason)
+            except Exception as exc:
+                https_detail = str(exc)
+        checks["network"] = {
+            "ok": dns_ok and https_ok,
+            "dns_ok": dns_ok,
+            "dns_detail": dns_detail,
+            "https_ok": https_ok,
+            "https_status": https_status,
+            "https_detail": https_detail,
+        }
+    else:
+        checks["network"] = {"ok": True, "skipped": True}
+
+    if live_check:
+        if not key_ok and live_lm is None:
+            checks["live_call"] = {
+                "ok": False,
+                "error": "Skipped live call: OPENROUTER_API_KEY is missing.",
+            }
+        else:
+            t0 = time.monotonic()
+            try:
+                settings = load_settings()
+                target_model = (model or "").strip() or str(settings.get("selected_model"))
+                target_adapter = (adapter_key or "").strip() or str(
+                    settings.get("adapter") or "xml"
+                )
+                active_lm = live_lm or create_isolated_lm(target_model, use_cache=False)
+                with dspy.context(lm=active_lm, adapter=get_dspy_adapter(target_adapter)):
+                    resp = active_lm("Reply with strictly: OK")
+                latency_ms = round((time.monotonic() - t0) * 1000, 1)
+                preview = str(resp[0] if isinstance(resp, list) and resp else resp)[:60]
+                checks["live_call"] = {
+                    "ok": True,
+                    "model": target_model,
+                    "latency_ms": latency_ms,
+                    "response_preview": preview,
+                }
+            except Exception as exc:
+                checks["live_call"] = {
+                    "ok": False,
+                    "error": str(exc),
+                    "latency_ms": round((time.monotonic() - t0) * 1000, 1),
+                }
+
+    core_ok = (
+        bool(checks["runtime"]["ok"])
+        and bool(checks["database"]["ok"])
+        and bool(checks["register_packs"]["ok"])
+        and bool(checks["api_key"]["ok"])
+    )
+    live_ok = bool(checks["live_call"]["ok"]) if live_check else True
+    return {
+        "healthy": core_ok and live_ok,
+        "core_healthy": core_ok,
+        "checks": checks,
+    }
+
+
 def validate_post_payload(
     content: Union[str, Sequence[str]],
     platform_id: str = DEFAULT_PLATFORM_ID,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
     extra_banned_phrases: Optional[Sequence[str]] = None,
+    register_pack_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Deterministic platform constraint + Fact Vault banned_phrases + AI-slop checker ($0)."""
+    """Deterministic platform constraint + Fact Vault banned_phrases + Hybrid Drift Gate + AI-slop checker ($0)."""
     ws = _resolve_workspace(workspace_id)
     prof = get_platform_profile(platform_id)
+    explicit_pack = (register_pack_id or "").strip() if register_pack_id is not None else ""
+    if explicit_pack.lower() in ("none", "off"):
+        resolved_pack_id = ""
+    elif explicit_pack:
+        resolved_pack_id = explicit_pack
+    else:
+        resolved_pack_id = (ws.default_register_pack or "").strip()
+    active_pack = get_register_pack(resolved_pack_id) if resolved_pack_id else None
+    if resolved_pack_id and active_pack is None and explicit_pack:
+        raise ValueError(f"Register pack '{resolved_pack_id}' not found.")
+
     facts = list_facts(workspace_id=ws.id)
     _, ws_banned = format_fact_vault_for_prompt(facts)
     combined_banned = list(ws_banned)
@@ -387,6 +602,7 @@ def validate_post_payload(
             platform=prof,
             custom_max_chars=per_item,
             banned_phrases=combined_banned,
+            register_pack=active_pack,
         )
         joined = "\n\n".join(parts)
     else:
@@ -395,12 +611,15 @@ def validate_post_payload(
             text,
             platform=prof,
             banned_phrases=combined_banned,
+            register_pack=active_pack,
         )
         joined = text
 
+    drift_report = evaluate_drift(joined, register_pack=active_pack)
     return {
         "platform_id": prof.id,
         "workspace_id": ws.id,
+        "register_pack_id": active_pack.id if active_pack else "",
         "is_valid": val.is_valid,
         "effective_length": val.effective_length,
         "max_chars": val.max_chars,
@@ -408,6 +627,7 @@ def validate_post_payload(
         "warnings": val.warnings,
         "banned_phrases_found": find_banned_phrases(joined, combined_banned),
         "ai_slop_found": detect_ai_slop(joined),
+        "drift_report": drift_report.model_dump(),
     }
 
 
@@ -530,6 +750,7 @@ def generate_post_payload(
     generator_lm: Optional[dspy.LM] = None,
     evaluator_lm: Optional[dspy.LM] = None,
     optimizer_override: Optional[Any] = None,
+    include_debug: bool = False,
 ) -> Dict[str, Any]:
     """Generate/optimize a platform-native post headlessly with Workspace Fact Vault, Register Pack & Voice."""
     idea = (input_text or "").strip()
@@ -642,6 +863,7 @@ def generate_post_payload(
             style_examples=merged_style,
             enable_streaming=False,
             banned_phrases=banned_phrases,
+            register_pack=active_pack,
         )
         last_step = None
         for step in opt.optimize(idea):
@@ -675,6 +897,7 @@ def generate_post_payload(
             enable_streaming=False,
             polish_draft=polish_draft,
             banned_phrases=banned_phrases,
+            register_pack=active_pack,
         )
         last_step = None
         for step in opt.optimize(idea):
@@ -704,6 +927,7 @@ def generate_post_payload(
             style_examples=merged_style,
             polish_draft=polish_draft,
             banned_phrases=banned_phrases,
+            register_pack=active_pack,
         )
         res = pw.run(idea)
         best_content = res.best_content
@@ -747,7 +971,8 @@ def generate_post_payload(
         if isinstance(best_content, list)
         else str(best_content)
     )
-    return {
+    drift_report = evaluate_drift(joined_for_slop, register_pack=active_pack)
+    payload: Dict[str, Any] = {
         "run_id": run_id,
         "workspace_id": ws.id,
         "platform_id": prof.id,
@@ -758,12 +983,24 @@ def generate_post_payload(
         "candidates": candidates,
         "matchups": matchups,
         "ai_slop_found": detect_ai_slop(joined_for_slop),
+        "drift_report": drift_report.model_dump(),
         "used_compiled_voice": compiled_loaded,
         "voice_strategy": cfg["voice_strategy"],
         "total_tokens": total_tokens,
         "cost_usd": round(cost_usd, 6),
         "usage": usage_dict,
     }
+    if include_debug:
+        payload["debug_context"] = _build_debug_context(
+            platform_id=prof.id,
+            register_pack=active_pack,
+            query_text=idea,
+            workspace_glossary=ws_glossary,
+            style_examples=merged_style,
+            fact_vault_text=fact_vault_text,
+            platform_context=platform_ctx,
+        )
+    return payload
 
 
 def generate_campaign_payload(
@@ -781,6 +1018,7 @@ def generate_campaign_payload(
     adapter_key: Optional[str] = None,
     generator_lm: Optional[dspy.LM] = None,
     campaign_module: Optional[MultiAngleCampaignGeneratorModule] = None,
+    include_debug: bool = False,
 ) -> Dict[str, Any]:
     """Generate a 3–5 angle weekly campaign headlessly and return structured JSON + Markdown."""
     brief = (source_brief or "").strip()
@@ -841,6 +1079,26 @@ def generate_campaign_payload(
     payload["workspace_id"] = ws.id
     payload["register_pack_id"] = cfg["register_pack_id"]
     payload["markdown"] = export_campaign_markdown(plan)
+    if include_debug:
+        camp_ctx = build_platform_context_note(
+            prof,
+            persona,
+            language=cfg["language"],
+            arabic_dialect=cfg["arabic_dialect"],
+            fact_vault_text=fact_vault_text,
+            register_pack=active_pack,
+            input_text=brief,
+            workspace_glossary=ws_glossary,
+        )
+        payload["debug_context"] = _build_debug_context(
+            platform_id=prof.id,
+            register_pack=active_pack,
+            query_text=brief,
+            workspace_glossary=ws_glossary,
+            style_examples=merged_style,
+            fact_vault_text=fact_vault_text,
+            platform_context=camp_ctx,
+        )
     return payload
 
 
@@ -859,6 +1117,7 @@ def cascade_repurpose_payload(
     adapter_key: Optional[str] = None,
     generator_lm: Optional[dspy.LM] = None,
     repurposer_module: Optional[CascadeRepurposerModule] = None,
+    include_debug: bool = False,
 ) -> Dict[str, Any]:
     """Repurpose an Anchor post into multiple target platforms concurrently with Fact Vault & Register Pack gating."""
     ws = _resolve_workspace(workspace_id)
@@ -913,13 +1172,46 @@ def cascade_repurpose_payload(
         )
     usage = collect_lm_history_usage(snap, gen_lm, fallback_usage=mod.last_usage)
 
-    return {
+    result_payload: Dict[str, Any] = {
         "workspace_id": ws.id,
         "source_platform_id": src_prof.id,
         "register_pack_id": cfg["register_pack_id"],
         "drafts": [d.model_dump() for d in drafts],
         "usage": usage.model_dump(),
     }
+    if include_debug:
+        anchor_str = (
+            "\n\n".join(anchor_content)
+            if isinstance(anchor_content, list)
+            else str(anchor_content)
+        )
+        query_ctx = f"{concept}\n{anchor_str}".strip()
+        per_target_ctx = {
+            pid: build_platform_context_note(
+                get_platform_profile(pid),
+                cfg["persona"],
+                language=cfg["language"],
+                arabic_dialect=cfg["arabic_dialect"],
+                fact_vault_text=fact_vault_text,
+                register_pack=active_pack,
+                input_text=query_ctx,
+                workspace_glossary=ws_glossary,
+            )
+            for pid in targets
+        }
+        result_payload["debug_context"] = _build_debug_context(
+            platform_id=src_prof.id,
+            register_pack=active_pack,
+            query_text=query_ctx,
+            workspace_glossary=ws_glossary,
+            style_examples=[],
+            fact_vault_text=fact_vault_text,
+            platform_context="\n\n".join(
+                f"--- {pid} ---\n{txt}" for pid, txt in per_target_ctx.items()
+            ),
+            platform_contexts_by_target=per_target_ctx,
+        )
+    return result_payload
 
 
 def export_all_payload() -> str:

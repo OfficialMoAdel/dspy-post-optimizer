@@ -91,16 +91,32 @@ def _english_inflection_forms(word: str) -> Set[str]:
     return forms
 
 
+_ARABIC_PROCLITICS: Tuple[str, ...] = (
+    "وال",
+    "فال",
+    "بال",
+    "كال",
+    "لل",
+    "ال",
+    "و",
+    "ف",
+    "ب",
+    "ل",
+)
+
+
 def _tokens_match(query_tok: str, form_tok: str) -> bool:
     if query_tok == form_tok:
         return True
-    # Strip Arabic definite article 'ال' lightly for single-word Arabic glossary matching
-    q_ar = query_tok[2:] if query_tok.startswith("ال") and len(query_tok) >= 4 else query_tok
-    f_ar = form_tok[2:] if form_tok.startswith("ال") and len(form_tok) >= 4 else form_tok
-    if q_ar == f_ar:
-        return True
     if _ASCII_WORD_RE.match(query_tok) and _ASCII_WORD_RE.match(form_tok):
         return bool(_english_inflection_forms(query_tok) & _english_inflection_forms(form_tok))
+    if not _ASCII_WORD_RE.match(query_tok) and not _ASCII_WORD_RE.match(form_tok):
+        f_base = form_tok[2:] if form_tok.startswith("ال") and len(form_tok) >= 4 else form_tok
+        q_base = query_tok[2:] if query_tok.startswith("ال") and len(query_tok) >= 4 else query_tok
+        if q_base == f_base:
+            return True
+        if len(f_base) >= 3 and any(query_tok == f"{pref}{f_base}" for pref in _ARABIC_PROCLITICS):
+            return True
     return False
 
 

@@ -13,7 +13,13 @@ from post_optimizer.helpers import (
     extract_prediction_usage,
     format_style_examples,
 )
-from post_optimizer.models import PlatformProfile, SteerResult, TokenUsage, ValidationResult
+from post_optimizer.models import (
+    PlatformProfile,
+    RegisterPack,
+    SteerResult,
+    TokenUsage,
+    ValidationResult,
+)
 from post_optimizer.platforms import get_platform_profile
 
 
@@ -107,6 +113,7 @@ class SurgicalPostSteererModule(dspy.Module):
         style_examples: Optional[List[str]] = None,
         locked_prefix: str = "",
         banned_phrases: Optional[Sequence[str]] = None,
+        register_pack: Optional[RegisterPack] = None,
     ) -> SteerResult:
         self.last_usage = TokenUsage()
         prefix = (locked_prefix or "").strip()
@@ -144,7 +151,10 @@ class SurgicalPostSteererModule(dspy.Module):
             candidate = enforce_locked_prefix(raw_text, prefix) if prefix else raw_text
 
             val = PostValidator.validate_single(
-                candidate, platform=self.platform, banned_phrases=banned_phrases
+                candidate,
+                platform=self.platform,
+                banned_phrases=banned_phrases,
+                register_pack=register_pack,
             )
             last_val = val
             if val.is_valid:

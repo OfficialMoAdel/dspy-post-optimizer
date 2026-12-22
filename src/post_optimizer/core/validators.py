@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 import dspy
 
 from post_optimizer.constants import TWEET_MAX_LENGTH
+from post_optimizer.core.drift_gate import evaluate_drift
 from post_optimizer.helpers import (
     clean_tweet_text,
     find_banned_phrases,
@@ -15,7 +16,12 @@ from post_optimizer.helpers import (
     strip_leading_numbering,
     tweet_effective_length,
 )
-from post_optimizer.models import PlatformProfile, ValidationResult
+from post_optimizer.models import (
+    DriftRulesConfig,
+    PlatformProfile,
+    RegisterPack,
+    ValidationResult,
+)
 
 
 class PostValidator:
@@ -28,6 +34,9 @@ class PostValidator:
         custom_max_chars: Optional[int] = None,
         strip_numbering: bool = False,
         banned_phrases: Optional[Sequence[str]] = None,
+        register_pack: Optional[RegisterPack] = None,
+        drift_rules: Optional[DriftRulesConfig] = None,
+        enable_ngram_override: Optional[bool] = None,
     ) -> ValidationResult:
         max_chars = (
             custom_max_chars if custom_max_chars is not None else platform.max_chars
@@ -60,6 +69,18 @@ class PostValidator:
                 f"Contains banned phrase(s) from Fact Vault: {', '.join(matched_banned)}; remove them completely."
             )
 
+        if register_pack is not None or drift_rules is not None:
+            drift = evaluate_drift(
+                cleaned,
+                register_pack=register_pack,
+                drift_rules=drift_rules,
+                enable_ngram_override=enable_ngram_override,
+            )
+            errors.extend(drift.errors)
+            warnings.extend(drift.warnings)
+            if drift.repair_hint and not drift.is_clean:
+                warnings.append(drift.repair_hint)
+
         eff_len = tweet_effective_length(
             cleaned, counts_urls_as_23=platform.counts_urls_as_23
         )
@@ -91,6 +112,8 @@ class PostValidator:
         expected_count: Optional[int] = None,
         custom_max_chars: Optional[int] = None,
         banned_phrases: Optional[Sequence[str]] = None,
+        register_pack: Optional[RegisterPack] = None,
+        drift_rules: Optional[DriftRulesConfig] = None,
     ) -> ValidationResult:
         max_chars = (
             custom_max_chars if custom_max_chars is not None else platform.max_chars
@@ -119,16 +142,32 @@ class PostValidator:
 
         max_seen = 0
         for idx, part in enumerate(cleaned_parts):
+            # Per-slide check enforces limits, preambles, banned phrases & anti-bot templates
+            # without running formal/n-gram drift scoring on individual short slides.
             res = PostValidator.validate_single(
                 part,
                 platform=platform,
                 custom_max_chars=max_chars,
                 strip_numbering=True,
                 banned_phrases=banned_phrases,
+                register_pack=None,
+                drift_rules=None,
             )
             max_seen = max(max_seen, res.effective_length)
             for err in res.errors:
                 errors.append(f"{platform.item_label} #{idx + 1}: {err}")
+
+        if register_pack is not None or drift_rules is not None:
+            joined = "\n\n".join(cleaned_parts)
+            drift = evaluate_drift(
+                joined,
+                register_pack=register_pack,
+                drift_rules=drift_rules,
+            )
+            errors.extend(drift.errors)
+            warnings.extend(drift.warnings)
+            if drift.repair_hint and not drift.is_clean:
+                warnings.append(drift.repair_hint)
 
         return ValidationResult(
             is_valid=len(errors) == 0,

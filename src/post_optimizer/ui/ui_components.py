@@ -37,6 +37,7 @@ from post_optimizer.core.campaign import (
     export_campaign_json,
     export_campaign_markdown,
 )
+from post_optimizer.core.drift_gate import evaluate_drift
 from post_optimizer.core.gepa_trainer import (
     build_gepa_dataset,
     compile_voice_with_gepa,
@@ -318,11 +319,39 @@ def render_custom_css() -> None:
                 padding: 0 2px;
                 border-radius: 3px;
             }
+            .bot-pattern-mark {
+                background-color: color-mix(in srgb, #DC2626 20%, transparent);
+                color: inherit;
+                border-bottom: 1.5px solid #DC2626;
+                padding: 0 2px;
+                border-radius: 3px;
+            }
+            .drift-mark {
+                background-color: color-mix(in srgb, #2563EB 18%, transparent);
+                color: inherit;
+                border-bottom: 1.5px dashed #2563EB;
+                padding: 0 2px;
+                border-radius: 3px;
+            }
+            .colloquial-mark {
+                background-color: color-mix(in srgb, #9333EA 16%, transparent);
+                color: inherit;
+                border-bottom: 1.5px dotted #9333EA;
+                padding: 0 2px;
+                border-radius: 3px;
+            }
             .slop-note {
                 margin-top: 0.35rem;
-                margin-bottom: 0.75rem;
+                margin-bottom: 0.45rem;
                 font-size: var(--text-sm);
                 color: var(--studio-warn);
+                line-height: 1.45;
+            }
+            .drift-note {
+                margin-top: 0.15rem;
+                margin-bottom: 0.75rem;
+                font-size: var(--text-sm);
+                color: var(--studio-err);
                 line-height: 1.45;
             }
 
@@ -517,6 +546,26 @@ def render_route_recommendation(rec: Optional[RouteRecommendation]) -> Optional[
     return None
 
 
+def _pack_highlight_kwargs(
+    register_pack: Optional[RegisterPack],
+) -> Dict[str, Any]:
+    if register_pack is None:
+        return {}
+    rules = register_pack.drift_rules
+    is_egyptian = register_pack.dialect == "egyptian_colloquial"
+    return {
+        "anti_bot_patterns": list(rules.anti_bot_patterns) if rules.anti_bot_patterns else None,
+        "formal_drift_markers": (
+            list(rules.formal_drift_markers)
+            if is_egyptian and rules.formal_drift_markers
+            else None
+        ),
+        "over_colloquial_markers": (
+            list(rules.over_colloquial_markers) if rules.over_colloquial_markers else None
+        ),
+    }
+
+
 def render_preview_workspace(
     best_content: Union[str, List[str]],
     platform: PlatformProfile,
@@ -526,6 +575,7 @@ def render_preview_workspace(
     selected_angle_index: int = 0,
     steer_disabled: bool = False,
     banned_phrases: Optional[List[str]] = None,
+    register_pack: Optional[RegisterPack] = None,
 ) -> Tuple[Optional[Union[str, List[str]]], Optional[int], Optional[str]]:
     """
     Render the main Preview tab:
@@ -643,7 +693,8 @@ def render_preview_workspace(
                     saved_edit = edited_str.strip()
         return saved_edit, switched_angle_idx, None
 
-    # Rendered Native Preview (Multi-Part vs Single with Fold Line & AI-Slop Visual Highlighter)
+    # Rendered Native Preview (Multi-Part vs Single with Fold Line & AI-Slop / Drift Highlighter)
+    hl_kwargs = _pack_highlight_kwargs(register_pack)
     if platform.kind == "multi" and isinstance(best_content, list):
         budget = thread_tweet_max_length(
             reserve_numbering=add_numbering and platform.id == "x_thread",
@@ -659,7 +710,7 @@ def render_preview_workspace(
                 " (last refined)" if is_target else ""
             )
             part_html, part_slop = render_ai_slop_highlighted_html(
-                part, extra_phrases=banned_phrases
+                part, extra_phrases=banned_phrases, **hl_kwargs
             )
             for s in part_slop:
                 if s.lower() not in {x.lower() for x in detected_slop_all}:
@@ -674,8 +725,17 @@ def render_preview_workspace(
             )
         if detected_slop_all:
             st.markdown(
-                f'<div class="slop-note">AI-slop / cliché phrases highlighted: '
+                f'<div class="slop-note">AI-slop / drift phrases highlighted: '
                 f"{html.escape(', '.join(detected_slop_all))}</div>",
+                unsafe_allow_html=True,
+            )
+        drift_rep = evaluate_drift("\n\n".join(best_content), register_pack=register_pack)
+        if drift_rep.errors or drift_rep.warnings:
+            msgs = drift_rep.errors + drift_rep.warnings
+            cls = "drift-note" if drift_rep.errors else "slop-note"
+            st.markdown(
+                f'<div class="{cls}">Register Drift Gate: '
+                f"{html.escape(' | '.join(msgs))}</div>",
                 unsafe_allow_html=True,
             )
     else:
@@ -691,10 +751,10 @@ def render_preview_workspace(
                 else f"··· more ({platform.hook_fold_chars}-char fold)"
             )
             above_html, slop_a = render_ai_slop_highlighted_html(
-                above_fold, extra_phrases=banned_phrases
+                above_fold, extra_phrases=banned_phrases, **hl_kwargs
             )
             below_html, slop_b = render_ai_slop_highlighted_html(
-                below_fold, extra_phrases=banned_phrases
+                below_fold, extra_phrases=banned_phrases, **hl_kwargs
             )
             for s in slop_a + slop_b:
                 if s.lower() not in {x.lower() for x in detected_slop}:
@@ -706,7 +766,7 @@ def render_preview_workspace(
             )
         else:
             full_html, detected_slop = render_ai_slop_highlighted_html(
-                text, extra_phrases=banned_phrases
+                text, extra_phrases=banned_phrases, **hl_kwargs
             )
             body_html = f'<p class="post-body{rtl_cls}">{full_html}</p>'
 
@@ -722,8 +782,17 @@ def render_preview_workspace(
         )
         if detected_slop:
             st.markdown(
-                f'<div class="slop-note">AI-slop / cliché phrases highlighted: '
+                f'<div class="slop-note">AI-slop / drift phrases highlighted: '
                 f"{html.escape(', '.join(detected_slop))}</div>",
+                unsafe_allow_html=True,
+            )
+        drift_rep = evaluate_drift(text, register_pack=register_pack)
+        if drift_rep.errors or drift_rep.warnings:
+            msgs = drift_rep.errors + drift_rep.warnings
+            cls = "drift-note" if drift_rep.errors else "slop-note"
+            st.markdown(
+                f'<div class="{cls}">Register Drift Gate: '
+                f"{html.escape(' | '.join(msgs))}</div>",
                 unsafe_allow_html=True,
             )
 
@@ -1953,6 +2022,7 @@ def render_campaign_generator_tab(
     default_platform_id: str,
     campaign_plan: Optional[CampaignPlan],
     banned_phrases: Optional[List[str]] = None,
+    register_pack: Optional[RegisterPack] = None,
 ) -> Tuple[Optional[Tuple[str, str, List[str]]], Optional[Tuple[str, Union[str, List[str]]]]]:
     """
     Weekly Multi-Angle Campaign tab: turn one product sheet/note into 3–5 distinct posts.
@@ -2072,11 +2142,12 @@ def render_campaign_generator_tab(
                     st.error(item.error)
                     continue
 
+                camp_hl_kwargs = _pack_highlight_kwargs(register_pack)
                 if item.kind == "multi" and isinstance(item.content, list):
                     for p_idx, part in enumerate(item.content):
                         rtl_cls = " rtl-box" if is_rtl_text(part) else ""
                         part_html, _ = render_ai_slop_highlighted_html(
-                            part, extra_phrases=banned_phrases
+                            part, extra_phrases=banned_phrases, **camp_hl_kwargs
                         )
                         st.markdown(
                             f'<div class="cascade-card{rtl_cls}">'
@@ -2093,7 +2164,7 @@ def render_campaign_generator_tab(
                     txt = str(item.content)
                     rtl_cls = " rtl-box" if is_rtl_text(txt) else ""
                     body_html, slop_found = render_ai_slop_highlighted_html(
-                        txt, extra_phrases=banned_phrases
+                        txt, extra_phrases=banned_phrases, **camp_hl_kwargs
                     )
                     st.markdown(
                         f'<div class="cascade-card{rtl_cls}">{body_html}</div>',
@@ -2101,7 +2172,7 @@ def render_campaign_generator_tab(
                     )
                     if slop_found:
                         st.markdown(
-                            f'<div class="slop-note">AI-slop / cliché phrases highlighted: '
+                            f'<div class="slop-note">AI-slop / drift phrases highlighted: '
                             f"{html.escape(', '.join(slop_found))}</div>",
                             unsafe_allow_html=True,
                         )

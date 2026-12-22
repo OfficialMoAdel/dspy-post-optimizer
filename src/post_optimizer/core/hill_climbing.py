@@ -46,6 +46,7 @@ from post_optimizer.models import (
     ModelPricing,
     OptimizationStepResult,
     PlatformProfile,
+    RegisterPack,
     ThreadBeat,
     TokenUsage,
 )
@@ -94,6 +95,7 @@ class HillClimbingOptimizer:
         pricing_map: Optional[Dict[str, ModelPricing]] = None,
         on_status: Optional[Callable[[str], None]] = None,
         on_stream_chunk: Optional[Callable[[str], None]] = None,
+        register_pack: Optional[RegisterPack] = None,
     ):
         self.generator = generator
         self.evaluator = evaluator
@@ -114,6 +116,7 @@ class HillClimbingOptimizer:
         self.pricing_map = pricing_map
         self.on_status = on_status
         self.on_stream_chunk = on_stream_chunk
+        self.register_pack = register_pack
 
     def _emit_status(self, message: str) -> None:
         if self.on_status is not None:
@@ -224,6 +227,7 @@ class HillClimbingOptimizer:
                         platform=self.platform,
                         strip_numbering=False,
                         banned_phrases=self.banned_phrases,
+                        register_pack=self.register_pack,
                     )
                     fb_usage = self.angle_explorer.last_usage
                 else:
@@ -241,6 +245,7 @@ class HillClimbingOptimizer:
                         banned_phrases=self.banned_phrases,
                         on_stream_chunk=self.on_stream_chunk,
                         enable_streaming=self.enable_streaming,
+                        register_pack=self.register_pack,
                     )
                     fb_usage = self.generator.last_usage
 
@@ -251,6 +256,7 @@ class HillClimbingOptimizer:
                 first_post,
                 platform=self.platform,
                 banned_phrases=self.banned_phrases,
+                register_pack=self.register_pack,
             )
             if not first_val.is_valid:
                 raise RuntimeError(
@@ -327,6 +333,7 @@ class HillClimbingOptimizer:
                             platform=self.platform,
                             strip_numbering=False,
                             banned_phrases=self.banned_phrases,
+                            register_pack=self.register_pack,
                         )
                         fb_usage = self.angle_explorer.last_usage
                     else:
@@ -344,6 +351,7 @@ class HillClimbingOptimizer:
                             banned_phrases=self.banned_phrases,
                             on_stream_chunk=self.on_stream_chunk,
                             enable_streaming=self.enable_streaming,
+                            register_pack=self.register_pack,
                         )
                         fb_usage = self.generator.last_usage
 
@@ -356,6 +364,7 @@ class HillClimbingOptimizer:
                     candidate_post,
                     platform=self.platform,
                     banned_phrases=self.banned_phrases,
+                    register_pack=self.register_pack,
                 )
                 if not cand_val.is_valid:
                     raise ValueError(
@@ -469,6 +478,7 @@ class SurgicalThreadOptimizer:
         pricing_map: Optional[Dict[str, ModelPricing]] = None,
         on_status: Optional[Callable[[str], None]] = None,
         on_stream_chunk: Optional[Callable[[str], None]] = None,
+        register_pack: Optional[RegisterPack] = None,
     ):
         self.outliner = outliner
         self.drafter = drafter
@@ -495,6 +505,7 @@ class SurgicalThreadOptimizer:
         self.pricing_map = pricing_map
         self.on_status = on_status
         self.on_stream_chunk = on_stream_chunk
+        self.register_pack = register_pack
 
     def _emit_status(self, message: str) -> None:
         if self.on_status is not None:
@@ -611,6 +622,7 @@ class SurgicalThreadOptimizer:
                         platform=self.platform,
                         strip_numbering=True,
                         banned_phrases=self.banned_phrases,
+                        register_pack=self.register_pack,
                     )
                     if strong_hook:
                         hook_val = PostValidator.validate_single(
@@ -619,6 +631,7 @@ class SurgicalThreadOptimizer:
                             custom_max_chars=self.max_chars,
                             strip_numbering=True,
                             banned_phrases=self.banned_phrases,
+                            register_pack=self.register_pack,
                         )
                         if hook_val.is_valid:
                             best_thread[0] = strong_hook
@@ -759,6 +772,8 @@ class SurgicalThreadOptimizer:
                     custom_max_chars=self.max_chars,
                     strip_numbering=True,
                     banned_phrases=self.banned_phrases,
+                    register_pack=self.register_pack,
+                    enable_ngram_override=False,
                 )
                 if not slot_val.is_valid:
                     raise ValueError(

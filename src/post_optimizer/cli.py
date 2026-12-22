@@ -7,6 +7,7 @@ Commands:
 - facts list | add
 - packs list
 - glossary list | add
+- doctor
 - validate
 - ingest
 - generate
@@ -39,6 +40,7 @@ from post_optimizer.service import (
     add_glossary_entry_payload,
     cascade_repurpose_payload,
     create_workspace_payload,
+    doctor_payload,
     export_all_payload,
     generate_campaign_payload,
     generate_post_payload,
@@ -239,6 +241,120 @@ def _cmd_facts(args: argparse.Namespace) -> int:
     return 2
 
 
+def _emit_debug_output(
+    debug_ctx: Optional[dict],
+    *,
+    show_examples: bool = False,
+    debug_prompt: bool = False,
+) -> None:
+    """Write retrieved exemplars and full prompt context strictly to stderr so stdout/--json stay clean."""
+    if not debug_ctx or not (show_examples or debug_prompt):
+        return
+
+    if show_examples or debug_prompt:
+        examples = list(debug_ctx.get("style_examples") or [])
+        print(f"\n[DEBUG] Retrieved Style Examples ({len(examples)}):", file=sys.stderr)
+        for idx, ex in enumerate(examples, start=1):
+            print(f"--- Example #{idx} ---\n{ex}", file=sys.stderr)
+
+    if debug_prompt:
+        pack_id = debug_ctx.get("register_pack_id") or "(none)"
+        pack_name = debug_ctx.get("register_pack_name") or ""
+        print(
+            f"\n[DEBUG] Active Register Pack: {pack_id}"
+            + (f" ({pack_name})" if pack_name else ""),
+            file=sys.stderr,
+        )
+        shift = debug_ctx.get("platform_shift")
+        if shift:
+            print(f"[DEBUG] Platform Register Shift: {shift}", file=sys.stderr)
+
+        matched_gl = list(debug_ctx.get("matched_glossary") or [])
+        print(f"[DEBUG] Matched Glossary ({len(matched_gl)}):", file=sys.stderr)
+        for item in matched_gl:
+            print(
+                f"  - [{item.get('priority')}] ({item.get('kind')}) "
+                f"{item.get('source')} -> {item.get('target')}",
+                file=sys.stderr,
+            )
+
+        fv = (debug_ctx.get("fact_vault_text") or "").strip()
+        if fv:
+            print(f"\n[DEBUG] Fact Vault Grounding:\n{fv}", file=sys.stderr)
+
+        pctx = (debug_ctx.get("platform_context") or "").strip()
+        if pctx:
+            print(f"\n[DEBUG] Constructed Prompt Context:\n{pctx}", file=sys.stderr)
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    payload = doctor_payload(
+        live_check=bool(args.live),
+        model=args.model,
+        adapter_key=args.adapter,
+        check_network=not bool(args.no_network),
+    )
+    checks = payload.get("checks") or {}
+    # Always emit human-readable diagnostics to stderr (matching targem --doctor convention)
+    overall = "OK" if payload.get("healthy") else "FAILED"
+    print(f"[doctor] Overall status: {overall}", file=sys.stderr)
+    rt = checks.get("runtime") or {}
+    print(
+        f"  - runtime: {'OK' if rt.get('ok') else 'FAIL'} "
+        f"(python={rt.get('python_version')}, dspy={rt.get('dspy_version')})",
+        file=sys.stderr,
+    )
+    db_info = checks.get("database") or {}
+    if db_info.get("ok"):
+        print(
+            f"  - database: OK (mode={db_info.get('journal_mode')}, "
+            f"schema=v{db_info.get('schema_version')}, "
+            f"workspaces={db_info.get('workspaces_count')}, "
+            f"glossary={db_info.get('glossary_count')}, "
+            f"runs={db_info.get('runs_count')})",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            f"  - database: FAIL ({db_info.get('error') or db_info.get('journal_mode')})",
+            file=sys.stderr,
+        )
+    pk = checks.get("register_packs") or {}
+    print(
+        f"  - register_packs: {'OK' if pk.get('ok') else 'FAIL'} "
+        f"({pk.get('count', 0)} loaded: {', '.join(pk.get('pack_ids') or [])})",
+        file=sys.stderr,
+    )
+    ak = checks.get("api_key") or {}
+    print(
+        f"  - api_key: {'OK' if ak.get('ok') else 'MISSING'} "
+        f"(source={ak.get('source')}, fp={ak.get('fingerprint')})",
+        file=sys.stderr,
+    )
+    net = checks.get("network") or {}
+    if net.get("skipped"):
+        print("  - network: SKIPPED (--no-network)", file=sys.stderr)
+    else:
+        print(
+            f"  - network: {'OK' if net.get('ok') else 'FAIL'} "
+            f"(dns={net.get('dns_ok')}, https={net.get('https_ok')} status={net.get('https_status')})",
+            file=sys.stderr,
+        )
+    if "live_call" in checks:
+        lc = checks["live_call"]
+        if lc.get("ok"):
+            print(
+                f"  - live_call: OK (model={lc.get('model')}, latency={lc.get('latency_ms')}ms)",
+                file=sys.stderr,
+            )
+        else:
+            print(f"  - live_call: FAIL ({lc.get('error')})", file=sys.stderr)
+
+    if args.json:
+        _print_json(payload)
+    return 0 if payload.get("healthy") else 1
+
+
 def _cmd_validate(args: argparse.Namespace) -> int:
     if args.file:
         p = Path(args.file).expanduser()
@@ -258,13 +374,15 @@ def _cmd_validate(args: argparse.Namespace) -> int:
         platform_id=args.platform,
         workspace_id=args.workspace,
         extra_banned_phrases=extra_banned,
+        register_pack_id=args.pack,
     )
     if args.json:
         _print_json(res)
     else:
         status = "VALID" if res["is_valid"] else "INVALID"
+        pack_note = f" [pack={res['register_pack_id']}]" if res.get("register_pack_id") else ""
         print(
-            f"[{status}] {res['platform_id']} ({res['effective_length']}/{res['max_chars']} chars)"
+            f"[{status}] {res['platform_id']}{pack_note} ({res['effective_length']}/{res['max_chars']} chars)"
         )
         for err in res["errors"]:
             print(f"  ERROR: {err}")
@@ -272,6 +390,12 @@ def _cmd_validate(args: argparse.Namespace) -> int:
             print(f"  WARNING: {warn}")
         if res["ai_slop_found"]:
             print(f"  AI-SLOP: {', '.join(res['ai_slop_found'])}")
+        drift = res.get("drift_report") or {}
+        if drift.get("ngram_applied"):
+            print(
+                f"  DRIFT-NGRAM: egyptian_score={drift.get('egyptian_prob')} "
+                f"(arabic_chars={drift.get('arabic_char_count')})"
+            )
     return 0 if res["is_valid"] else 1
 
 
@@ -311,6 +435,7 @@ def _cmd_generate(args: argparse.Namespace) -> int:
         url=args.url,
         workspace_id=args.workspace,
     )
+    want_debug = bool(args.debug_prompt or args.show_examples)
     with contextlib.redirect_stdout(sys.stderr):
         res = generate_post_payload(
             input_text=idea,
@@ -328,7 +453,13 @@ def _cmd_generate(args: argparse.Namespace) -> int:
             evaluator_model=args.evaluator_model,
             adapter_key=args.adapter,
             save_run=not args.no_save,
+            include_debug=want_debug,
         )
+    _emit_debug_output(
+        res.get("debug_context"),
+        show_examples=bool(args.show_examples),
+        debug_prompt=bool(args.debug_prompt),
+    )
     if args.json:
         _print_json(res)
     else:
@@ -346,6 +477,12 @@ def _cmd_generate(args: argparse.Namespace) -> int:
                 f"\n[AI-Slop Warning]: {', '.join(res['ai_slop_found'])}",
                 file=sys.stderr,
             )
+        drift = res.get("drift_report") or {}
+        if drift.get("warnings"):
+            print(
+                f"[Drift Warning]: {' | '.join(drift['warnings'])}",
+                file=sys.stderr,
+            )
     return 0
 
 
@@ -361,6 +498,7 @@ def _cmd_campaign(args: argparse.Namespace) -> int:
         if args.angles
         else None
     )
+    want_debug = bool(args.debug_prompt or args.show_examples)
     with contextlib.redirect_stdout(sys.stderr):
         res = generate_campaign_payload(
             source_brief=brief,
@@ -375,7 +513,13 @@ def _cmd_campaign(args: argparse.Namespace) -> int:
             target_parts=args.parts,
             model=args.model,
             adapter_key=args.adapter,
+            include_debug=want_debug,
         )
+    _emit_debug_output(
+        res.get("debug_context"),
+        show_examples=bool(args.show_examples),
+        debug_prompt=bool(args.debug_prompt),
+    )
     output_str = (
         json.dumps(res, indent=2, ensure_ascii=False)
         if args.format == "json"
@@ -404,6 +548,7 @@ def _cmd_cascade(args: argparse.Namespace) -> int:
         else raw
     )
     targets = [t.strip() for t in args.targets.split(",") if t.strip()]
+    want_debug = bool(args.debug_prompt or args.show_examples)
     with contextlib.redirect_stdout(sys.stderr):
         res = cascade_repurpose_payload(
             anchor_content=anchor_content,  # type: ignore[arg-type]
@@ -418,7 +563,13 @@ def _cmd_cascade(args: argparse.Namespace) -> int:
             target_parts=args.parts,
             model=args.model,
             adapter_key=args.adapter,
+            include_debug=want_debug,
         )
+    _emit_debug_output(
+        res.get("debug_context"),
+        show_examples=bool(args.show_examples),
+        debug_prompt=bool(args.debug_prompt),
+    )
     if args.json:
         _print_json(res)
     else:
@@ -544,13 +695,26 @@ def build_parser() -> argparse.ArgumentParser:
     f_add.add_argument("--json", action="store_true")
     f_p.set_defaults(func=_cmd_facts)
 
+    # doctor
+    doc_p = sub.add_parser(
+        "doctor",
+        help="Check Python, DSPy, SQLite WAL, Register Packs, API key, DNS/HTTPS, and optional live call",
+    )
+    doc_p.add_argument("--live", action="store_true", help="Run a real minimal LLM ping call")
+    doc_p.add_argument("--no-network", action="store_true", help="Skip DNS/HTTPS check")
+    doc_p.add_argument("--model", default=None)
+    doc_p.add_argument("--adapter", default=None)
+    doc_p.add_argument("--json", action="store_true", help="Print structured JSON to stdout")
+    doc_p.set_defaults(func=_cmd_doctor)
+
     # validate
     v_p = sub.add_parser(
         "validate",
-        help="Validate a post against platform limits, Fact Vault banned phrases, and AI-slop",
+        help="Validate a post against platform limits, Fact Vault banned phrases, Drift Gate, and AI-slop",
     )
     v_p.add_argument("--platform", default="x_single", choices=list(PLATFORM_PROFILES.keys()))
     v_p.add_argument("--workspace", default=DEFAULT_WORKSPACE_ID)
+    v_p.add_argument("--pack", default=None, help="Register Pack ID (or 'off')")
     v_p.add_argument("--text", default=None)
     v_p.add_argument("--file", default=None)
     v_p.add_argument("--banned", default="", help="Extra comma-separated banned phrases")
@@ -604,6 +768,16 @@ def build_parser() -> argparse.ArgumentParser:
     g_p.add_argument("--evaluator-model", default=None)
     g_p.add_argument("--adapter", default=None)
     g_p.add_argument("--no-save", action="store_true", help="Do not persist run to SQLite")
+    g_p.add_argument(
+        "--show-examples",
+        action="store_true",
+        help="Print TF-IDF retrieved examples to stderr",
+    )
+    g_p.add_argument(
+        "--debug-prompt",
+        action="store_true",
+        help="Print Register Pack, shift, glossary, Fact Vault & prompt context to stderr",
+    )
     g_p.add_argument("--json", action="store_true")
     g_p.set_defaults(func=_cmd_generate)
 
@@ -631,6 +805,16 @@ def build_parser() -> argparse.ArgumentParser:
     c_p.add_argument("--adapter", default=None)
     c_p.add_argument("--format", default="md", choices=["md", "json"])
     c_p.add_argument("--out", default=None, help="Write campaign output to file path")
+    c_p.add_argument(
+        "--show-examples",
+        action="store_true",
+        help="Print TF-IDF retrieved examples to stderr",
+    )
+    c_p.add_argument(
+        "--debug-prompt",
+        action="store_true",
+        help="Print Register Pack, shift, glossary, Fact Vault & prompt context to stderr",
+    )
     c_p.set_defaults(func=_cmd_campaign)
 
     # cascade
@@ -658,6 +842,16 @@ def build_parser() -> argparse.ArgumentParser:
     cas_p.add_argument("--parts", type=int, default=5)
     cas_p.add_argument("--model", default=None)
     cas_p.add_argument("--adapter", default=None)
+    cas_p.add_argument(
+        "--show-examples",
+        action="store_true",
+        help="Print retrieved examples to stderr",
+    )
+    cas_p.add_argument(
+        "--debug-prompt",
+        action="store_true",
+        help="Print Register Pack, shift, glossary, Fact Vault & prompt contexts to stderr",
+    )
     cas_p.add_argument("--json", action="store_true")
     cas_p.set_defaults(func=_cmd_cascade)
 
