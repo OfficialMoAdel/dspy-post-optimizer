@@ -19,30 +19,30 @@
     "instagram_post": "Instagram Register: خفيف ومركز يكمّل التصميم أو الرسم التوضيحي بسطر أول يجذب القارئ قبل '...more'.",
     "instagram_carousel": "Instagram Carousel Register: عناوين قصيرة واضحة بالعربي الأبيض مع مصطلحات إنجليزية نظيفة بدون ازدحام."
   },
-  "code_switching_policy": "Keep established engineering and software terms in clean English script (Docker Compose, SQLite WAL, API, CI/CD, VPS, Kubernetes, MCP, PR, LLM, latency, production) — never force awkward Arabic translations like 'حاويات دوكر' or 'واجهة برمجة التطبيقات'. Keep non-technical words in clean, accessible Arabic (الأداء، التكلفة، المستخدمون، الصيانة، التجربة).",
+  "code_switching_policy": "Keep established engineering and software terms in clean English script (Docker Compose, SQLite WAL, API, CI/CD, VPS, Kubernetes, MCP, PR, LLM, latency, production) — never force awkward Arabic translations like 'حاويات دوكر' or 'واجهة برمجة التطبيقات'. Keep non-technical words in clean, accessible Arabic (الأداء، التكلفة، المستخدمين، الصيانة، التجربة).",
   "seed_corpus": [
     {
       "platform_id": "linkedin_post",
       "tags": ["infrastructure", "vps", "docker", "sqlite", "cost"],
-      "input_text": "نقلنا الباك-إند من managed Kubernetes cluster إلى VPS واحد مع Docker Compose وSQLite WAL، الفاتورة نزلت 75% والـ deploy بقى أسرع.",
+      "input_text": "نقلنا الخادم من managed Kubernetes cluster إلى VPS واحد مع Docker Compose وSQLite WAL، فانخفضت الفاتورة 75% وأصبح الـ deploy أسرع.",
       "output_text": "أغلب المشاريع الناشئة تُضيّع أشهرها الأولى في تعقيد البنية التحتية قبل وصول أول 100 مستخدم.\n\nنقلنا الخادم بالكامل من cluster مُدار على السحابة إلى VPS واحد مع Docker Compose وSQLite WAL. النتيجة كانت واضحة: انخفضت الفاتورة 75%، وأصبح الـ deployment ينتهي في أقل من دقيقة دون أعباء صيانة يومية.\n\nابدأ دائماً بالحل الأبسط الذي يتحمّل حملك الحالي، وتوسّع عندما تطلب الأرقام ذلك فعلاً."
     },
     {
       "platform_id": "x_single",
       "tags": ["debugging", "api", "sql", "performance", "production"],
-      "input_text": "قضينا 4 ساعات ندور على سبب بطء الـ API وفي الآخر طلع N+1 query ومفيش index على عمود التاريخ.",
+      "input_text": "قضينا 4 ساعات نبحث عن سبب بطء الـ API وفي النهاية تبيّن وجود N+1 query دون index على عمود التاريخ.",
       "output_text": "4 ساعات debugging في production بسبب بطء الـ API، وفي النهاية تبيّن أن السبب N+1 query وعمود تاريخ بلا index.\n\nقبل أن تضيف RAM أو Redis فوق المشكلة، افتح الـ slow query log أولاً. 80% من مشاكل الأداء نحلّها بسطر SQL واحد."
     },
     {
       "platform_id": "linkedin_post",
       "tags": ["ai", "llm", "python", "validation", "engineering"],
-      "input_text": "الفرق بين رمي كل القواعد في prompt واحد وبين فصل التوليد عن التحقق البرمجي في Python.",
+      "input_text": "الفرق بين تكديس كل القواعد في prompt واحد وبين فصل التوليد عن التحقق البرمجي في Python.",
       "output_text": "أكبر خطأ شائع عند العمل مع الـ LLM هو تكديس 15 قاعدة داخل prompt واحد وانتظار مخرجات ثابتة في كل مرة.\n\nما صنع الفارق معنا فعلاً هو فصل الصياغة عن التحقق: يتولى الـ LLM الكتابة والاستنتاج، ويتولى كود Python حتمي (validator) فحص القيود قبل وصول النتيجة للمستخدم.\n\nالنماذج اللغوية ممتازة في الصياغة، لكن الكود الحتمي هو ما يمنحك الثقة في بيئة الـ production."
     },
     {
       "platform_id": "x_single",
       "tags": ["code-review", "pr", "git", "shipping"],
-      "input_text": "الـ PR الكبير بياخد أيام ومحدش بيقرأه بتركيز، الـ PR الصغير بيتراجع في 10 دقائق.",
+      "input_text": "الـ PR الكبير يستغرق أياماً ولا أحد يراجعه بتركيز، بينما الـ PR الصغير يُراجع في 10 دقائق.",
       "output_text": "عندما ترسل PR يضم 1,200 سطر، لا أحد يراجعه بتركيز حقيقي — الجميع يكتب LGTM وينتقل للمهمة التالية.\n\nقسّم عملك إلى PRs صغيرة واضحة الهدف: تنتهي المراجعة في 10 دقائق، ونكتشف الأخطاء قبل الـ merge."
     },
     {
@@ -165,7 +165,6 @@
       "في عصرنا الحالي",
       "في ظل التطور التكنولوجي",
       "هل تساءلت يوماً",
-      "هل تساءلت يوما",
       "دعنا نستكشف",
       "ليس مجرد .* بل هو",
       "لا يقتصر الأمر على .* بل",

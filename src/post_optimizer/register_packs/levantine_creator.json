@@ -24,19 +24,19 @@
     {
       "platform_id": "linkedin_post",
       "tags": ["infrastructure", "vps", "docker", "sqlite", "cost"],
-      "input_text": "نقلنا الباك-إند من managed Kubernetes cluster إلى VPS واحد مع Docker Compose وSQLite WAL، الفاتورة نزلت 75% والـ deploy بقى أسرع.",
+      "input_text": "نقلنا السيرفر من managed Kubernetes cluster على VPS واحد مع Docker Compose وSQLite WAL، الفاتورة نزلت 75% والـ deploy صار أسرع.",
       "output_text": "كتير مشاريع صغيرة بتضيع وقتها بتعقيد الـ infrastructure قبل ما يوصلها أول 100 مستخدم.\n\nنقلنا السيرفر كامل على VPS واحد مع Docker Compose وSQLite WAL. شو يلي فرق معنا؟ الفاتورة نزلت 75%، والـ deployment صار يخلص بأقل من دقيقة بدون وجع راس صيانة كل يوم.\n\nبلّش دايماً بالحل الأبسط يلي بيشيل شغلك هلا، ووسّع لما الأرقام نفسها تطلب هالشي."
     },
     {
       "platform_id": "x_single",
       "tags": ["code-review", "pr", "git", "shipping"],
-      "input_text": "الـ PR الكبير بياخد أيام ومحدش بيقرأه بتركيز، الـ PR الصغير بيتراجع في 10 دقائق.",
+      "input_text": "الـ PR الكبير بياخد أيام وما حدا بيقرأه بتركيز، الـ PR الصغير بيتراجع بـ 10 دقائق.",
       "output_text": "لما تبعت PR فيه 1,200 سطر، ما حدا بيراجعه عن جد — الكل بيكتب LGTM وبيكمّل شغله.\n\nقسّم الشغل لـ PRs صغيرة وواضحة: المراجعة بتاخد 10 دقايق، والـ bugs بتنكمش قبل الـ merge."
     },
     {
       "platform_id": "facebook_post",
       "tags": ["customer-service", "shipping", "trust", "business"],
-      "input_text": "العملاء بيشتكوا من تأخير الرد والشحن؛ إحنا بنأكد الطلب خلال ساعة ونبلغهم بموعد التوصيل على واتساب.",
+      "input_text": "العملاء بيشتكوا من تأخير الرد والتوصيل؛ نحن بنأكد الطلب خلال ساعة ونبلغهم بموعد التوصيل على واتساب.",
       "output_text": "أكتر شي بيضايق أي حدا بيطلب أونلاين مش السعر — هو إنه يبعت رسالة ويضل ناطر يومين حدا يرد عليه، وبعدها يتأخر التوصيل أسبوع.\n\nعشان هيك بشغلنا ماشيين بقاعدة واضحة: بنأكد طلبك خلال ساعة، وبتوصلك رسالة على واتساب بموعد التوصيل بالضبط.\n\nجرّب تطلب أول مرة، واحكيلنا رأيك بكل صراحة."
     },
     {
@@ -75,9 +75,30 @@
       "priority": 95
     },
     {
+      "source": "sqlite wal",
+      "target": "SQLite WAL",
+      "variants": ["sqlite", "قاعدة بيانات sqlite"],
+      "kind": "keep_english",
+      "priority": 90
+    },
+    {
       "source": "vps",
       "target": "VPS",
       "variants": ["خادم افتراضي خاص", "سيرفر افتراضي"],
+      "kind": "keep_english",
+      "priority": 90
+    },
+    {
+      "source": "saas",
+      "target": "SaaS",
+      "variants": ["البرمجيات كخدمة"],
+      "kind": "keep_english",
+      "priority": 90
+    },
+    {
+      "source": "mcp",
+      "target": "MCP",
+      "variants": ["بروتوكول سياق النموذج", "mcp server"],
       "kind": "keep_english",
       "priority": 90
     },
@@ -89,11 +110,25 @@
       "priority": 90
     },
     {
+      "source": "pull request",
+      "target": "PR",
+      "variants": ["طلب سحب", "pr", "prs"],
+      "kind": "keep_english",
+      "priority": 88
+    },
+    {
       "source": "whatsapp",
       "target": "واتساب",
       "variants": ["WhatsApp", "الواتس آب", "واتس اب"],
       "kind": "prefer_arabic",
       "priority": 85
+    },
+    {
+      "source": "deployment",
+      "target": "deployment",
+      "variants": ["deploy", "deployed", "deploying", "النشر البرمجي"],
+      "kind": "keep_english",
+      "priority": 80
     },
     {
       "source": "order",
@@ -105,16 +140,23 @@
     {
       "source": "shipping",
       "target": "التوصيل",
-      "variants": ["الشحن السريع", "delivery"],
+      "variants": ["الشحن السريع", "الشحن", "شحن", "delivery"],
       "kind": "prefer_arabic",
       "priority": 80
     },
     {
       "source": "discount",
       "target": "خصم",
-      "variants": ["تخفيض حصري", "off"],
+      "variants": ["تخفيض حصري", "خصم حصري", "percent off", "promo code", "discounts"],
       "kind": "prefer_arabic",
       "priority": 75
+    },
+    {
+      "source": "performance",
+      "target": "الأداء",
+      "variants": ["الـ performance"],
+      "kind": "prefer_arabic",
+      "priority": 70
     },
     {
       "source": "customer",
@@ -130,7 +172,6 @@
       "في عصرنا الحالي",
       "في ظل التطور التكنولوجي",
       "هل تساءلت يوماً",
-      "هل تساءلت يوما",
       "دعنا نستكشف",
       "ليس مجرد .* بل هو",
       "لا يقتصر الأمر على .* بل",
@@ -142,7 +183,9 @@
       "تجربة لا تنسى",
       "استثنائية بكل المقاييس",
       "وفي الختام",
-      "لا تتردد في"
+      "ختاماً يمكن القول",
+      "لا تتردد في",
+      "شاركنا رأيك في التعليقات أدناه"
     ],
     "formal_drift_markers": [
       "من أجل",

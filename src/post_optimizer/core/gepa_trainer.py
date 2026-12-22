@@ -14,6 +14,7 @@ import json
 import os
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any, List, Optional, Sequence, Tuple, Union
 
 import dspy
@@ -160,25 +161,44 @@ def is_gepa_available() -> Tuple[bool, str]:
         return False, "Package `gepa` is not installed yet. Run: `pip install gepa`"
 
 
+_SAFE_WORKSPACE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def _validate_workspace_id_for_path(workspace_id: str) -> str:
+    ws = (workspace_id or DEFAULT_WORKSPACE_ID).strip() or DEFAULT_WORKSPACE_ID
+    if not _SAFE_WORKSPACE_ID_RE.match(ws):
+        raise ValueError(
+            f"Invalid workspace_id '{workspace_id}' for voice profile path. "
+            "Use 1–64 alphanumeric, '_' or '-' characters."
+        )
+    return ws
+
+
 def get_profile_path(
     platform_id: str,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
 ) -> str:
-    os.makedirs(COMPILED_PROFILES_DIR, exist_ok=True)
+    base_dir = Path(COMPILED_PROFILES_DIR).resolve()
+    base_dir.mkdir(parents=True, exist_ok=True)
     prof = get_platform_profile(platform_id)
     fname = PROFILE_FILENAMES.get(prof.id, f"{prof.id}_voice.json")
-    ws = (workspace_id or DEFAULT_WORKSPACE_ID).strip() or DEFAULT_WORKSPACE_ID
+    ws = _validate_workspace_id_for_path(workspace_id)
     if ws != DEFAULT_WORKSPACE_ID:
         fname = f"{ws}__{fname}"
-    return os.path.join(COMPILED_PROFILES_DIR, fname)
+    target = (base_dir / fname).resolve()
+    if base_dir not in target.parents:
+        raise ValueError(f"Unsafe compiled profile path for workspace '{ws}'.")
+    return str(target)
 
 
 def _get_meta_path(
     platform_id: str,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
 ) -> str:
-    return get_profile_path(platform_id, workspace_id=workspace_id).replace(
-        ".json", ".meta.json"
+    return str(
+        Path(get_profile_path(platform_id, workspace_id=workspace_id)).with_suffix(
+            ".meta.json"
+        )
     )
 
 
@@ -270,15 +290,33 @@ def get_profile_info(
 def delete_compiled_profile(
     platform_id: str,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
+    *,
+    sync_db: bool = True,
 ) -> bool:
+    prof = get_platform_profile(platform_id)
+    ws = _validate_workspace_id_for_path(workspace_id)
     removed = False
     for p in (
-        get_profile_path(platform_id, workspace_id=workspace_id),
-        _get_meta_path(platform_id, workspace_id=workspace_id),
+        get_profile_path(prof.id, workspace_id=ws),
+        _get_meta_path(prof.id, workspace_id=ws),
     ):
         if os.path.exists(p):
             os.remove(p)
             removed = True
+
+    if sync_db:
+        try:
+            from post_optimizer.utils import delete_voice_profile_records
+
+            deleted_rows = delete_voice_profile_records(
+                workspace_id=ws,
+                platform_id=prof.id,
+                strategy="gepa",
+            )
+            if deleted_rows > 0:
+                removed = True
+        except Exception:
+            pass
     return removed
 
 

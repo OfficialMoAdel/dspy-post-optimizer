@@ -9,7 +9,7 @@ import dspy
 from post_optimizer.constants import ERROR_GENERATION, REFINE_MAX_ATTEMPTS
 from post_optimizer.core.validators import (
     PostValidator,
-    copy_lm_preserving_temp,
+    repair_lm_context,
     run_with_optional_stream,
 )
 from post_optimizer.helpers import (
@@ -92,6 +92,8 @@ class TweetGeneratorModule(dspy.Module):
         on_stream_chunk: Optional[Callable[[str], None]] = None,
         enable_streaming: bool = False,
         register_pack: Optional[RegisterPack] = None,
+        warmth_level: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> str:
         self.last_usage = TokenUsage()
         try:
@@ -133,8 +135,7 @@ class TweetGeneratorModule(dspy.Module):
                         **call_kwargs,
                     )
                 elif attempt > 0 and active_lm is not None:
-                    repair_lm = copy_lm_preserving_temp(active_lm, attempt)
-                    with dspy.context(lm=repair_lm):
+                    with repair_lm_context(active_lm, attempt):
                         pred = self.base_generate(**call_kwargs)
                 else:
                     pred = self.base_generate(**call_kwargs)
@@ -146,6 +147,8 @@ class TweetGeneratorModule(dspy.Module):
                     platform=self.platform,
                     banned_phrases=banned_phrases,
                     register_pack=register_pack,
+                    warmth_level=warmth_level,
+                    language=language,
                 )
                 last_validation = val
 

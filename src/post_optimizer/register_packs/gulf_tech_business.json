@@ -24,13 +24,13 @@
     {
       "platform_id": "linkedin_post",
       "tags": ["infrastructure", "vps", "docker", "sqlite", "cost"],
-      "input_text": "نقلنا الباك-إند من managed Kubernetes cluster إلى VPS واحد مع Docker Compose وSQLite WAL، الفاتورة نزلت 75% والـ deploy بقى أسرع.",
+      "input_text": "نقلنا السيرفر من managed Kubernetes cluster إلى VPS واحد مع Docker Compose وSQLite WAL، الفاتورة نزلت 75% والـ deploy صار أسرع.",
       "output_text": "أغلب المشاريع التقنية الصغيرة تضيع وقتها في تعقيد الـ infrastructure قبل حتى ما يوصلها أول 100 مستخدم.\n\nنقلنا السيرفر بالكامل من cluster مُدار إلى VPS واحد مع Docker Compose وSQLite WAL. النتيجة؟ الفاتورة نزلت 75%، والـ deployment الحين يخلص في أقل من دقيقة بدون صداع صيانة يومي.\n\nابدأ بالحل الأبسط اللي يشيل حملك الحالي، وتوسّع لما الأرقام نفسها تطلب هالشي."
     },
     {
       "platform_id": "x_single",
       "tags": ["debugging", "api", "sql", "performance", "production"],
-      "input_text": "قضينا 4 ساعات ندور على سبب بطء الـ API وفي الآخر طلع N+1 query ومفيش index على عمود التاريخ.",
+      "input_text": "قضينا 4 ساعات ندور على سبب بطء الـ API وبالأخير طلع N+1 query وبدون index على عمود التاريخ.",
       "output_text": "4 ساعات debugging في production عشان الـ API بطيء، وبالأخير طلع N+1 query وعمود تاريخ بدون index.\n\nقبل ما تزيد RAM أو تركّب Redis فوق المشكلة، شيّك على الـ slow query log أول. 80% من مشاكل الأداء تنحل بسطر SQL واحد."
     },
     {
@@ -89,6 +89,20 @@
       "priority": 90
     },
     {
+      "source": "kubernetes",
+      "target": "Kubernetes",
+      "variants": ["كوبرنيتس", "k8s"],
+      "kind": "keep_english",
+      "priority": 90
+    },
+    {
+      "source": "mcp",
+      "target": "MCP",
+      "variants": ["بروتوكول سياق النموذج", "mcp server"],
+      "kind": "keep_english",
+      "priority": 90
+    },
+    {
       "source": "saas",
       "target": "SaaS",
       "variants": ["البرمجيات كخدمة"],
@@ -112,7 +126,7 @@
     {
       "source": "direct message",
       "target": "DM",
-      "variants": ["الرسائل المباشرة", "الخاص", "dm"],
+      "variants": ["الرسائل المباشرة", "الرسائل الخاصة", "على الخاص", "في الخاص", "dm"],
       "kind": "keep_english",
       "priority": 88
     },
@@ -122,6 +136,13 @@
       "variants": ["WhatsApp", "الواتس آب", "واتس اب"],
       "kind": "prefer_arabic",
       "priority": 85
+    },
+    {
+      "source": "deployment",
+      "target": "deployment",
+      "variants": ["deploy", "deployed", "deploying", "النشر البرمجي"],
+      "kind": "keep_english",
+      "priority": 80
     },
     {
       "source": "order",
@@ -158,7 +179,6 @@
       "في عصرنا الحالي",
       "في ظل التطور التكنولوجي",
       "هل تساءلت يوماً",
-      "هل تساءلت يوما",
       "دعنا نستكشف",
       "ليس مجرد .* بل هو",
       "لا يقتصر الأمر على .* بل",
@@ -171,7 +191,8 @@
       "استثنائية بكل المقاييس",
       "وفي الختام",
       "ختاماً يمكن القول",
-      "لا تتردد في"
+      "لا تتردد في",
+      "شاركنا رأيك في التعليقات أدناه"
     ],
     "formal_drift_markers": [
       "من أجل",

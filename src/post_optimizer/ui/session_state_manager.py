@@ -200,6 +200,8 @@ class SessionStateManager:
         st.session_state.persona_id = workspace.default_persona
         st.session_state.arabic_dialect = workspace.default_dialect
         st.session_state.register_pack_id = workspace.default_register_pack
+        st.session_state.warmth_level = DEFAULT_WARMTH_LEVEL
+        st.session_state["warmth_register_dial_slider"] = DEFAULT_WARMTH_LEVEL
         st.session_state.platform_categories = copy.deepcopy(platform_categories)
         st.session_state.input_history = list(input_history)
         st.session_state.optimization_history = list(optimization_history)

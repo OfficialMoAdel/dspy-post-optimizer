@@ -25,7 +25,7 @@ from post_optimizer.constants import (
     SETTINGS_FILE,
     THREAD_CATEGORIES_FILE,
 )
-from post_optimizer.db import Database
+from post_optimizer.db import _UNSET, Database
 from post_optimizer.helpers import (
     format_fact_vault_for_prompt,
     is_valid_tweet,
@@ -212,6 +212,10 @@ def delete_workspace(workspace_id: str) -> bool:
     return get_database().delete_workspace(workspace_id)
 
 
+def clear_register_pack_references(pack_id: str) -> int:
+    return get_database().clear_register_pack_references(pack_id)
+
+
 def list_facts(workspace_id: str = DEFAULT_WORKSPACE_ID) -> List[FactVaultEntry]:
     return get_database().list_facts(workspace_id=workspace_id)
 
@@ -257,15 +261,30 @@ def list_voice_profile_records(
     )
 
 
+def delete_voice_profile_records(
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+    platform_id: str = "",
+    strategy: Optional[str] = None,
+) -> int:
+    return get_database().delete_voice_profile(
+        workspace_id=workspace_id,
+        platform_id=platform_id,
+        strategy=strategy,
+    )
+
+
 def update_run_feedback(
     run_id: int,
-    human_final_output: Optional[Any] = None,
-    outcome_tag: Optional[str] = None,
+    human_final_output: Any = _UNSET,
+    outcome_tag: Any = _UNSET,
+    *,
+    clear_outcome_tag: bool = False,
 ) -> bool:
     return get_database().update_run_feedback(
         run_id=run_id,
         human_final_output=human_final_output,
         outcome_tag=outcome_tag,
+        clear_outcome_tag=clear_outcome_tag,
     )
 
 
@@ -293,6 +312,7 @@ __all__ = [
     "get_workspace",
     "upsert_workspace",
     "delete_workspace",
+    "clear_register_pack_references",
     "list_facts",
     "upsert_fact",
     "delete_fact",
@@ -302,6 +322,7 @@ __all__ = [
     "get_fact_vault_context",
     "upsert_voice_profile_record",
     "list_voice_profile_records",
+    "delete_voice_profile_records",
     "update_run_feedback",
     "estimate_usage_cost",
     "get_available_adapters",

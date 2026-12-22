@@ -132,14 +132,12 @@ _EGYPTIAN_CUES: Tuple[str, ...] = (
     "ليه",
     "إزاي",
     "ازاي",
-    "يعني",
     "خالص",
     "أوي",
     "اوي",
     "جنيه",
     "القاهرة",
     "الزتونة",
-    "ببساطة",
     "بيخلص",
     "بتضيع",
     "بتاخد",
@@ -157,11 +155,11 @@ _GULF_CUES: Tuple[str, ...] = (
     "يبي",
     "تبي",
     "نبي",
-    "مو ",
+    "مو",
     "زين",
     "شيّك",
     "شيك على",
-    "وش ",
+    "وش",
     "سوالف",
     "الرياض",
     "جدة",
@@ -169,8 +167,6 @@ _GULF_CUES: Tuple[str, ...] = (
     "ريال",
     "درهم",
     "كذا",
-    "يعني",
-    "بس ",
 )
 
 _LEVANTINE_CUES: Tuple[str, ...] = (
@@ -178,7 +174,7 @@ _LEVANTINE_CUES: Tuple[str, ...] = (
     "عشان هيك",
     "كرمال",
     "كتير",
-    "شو ",
+    "شو",
     "يلي",
     "حدا",
     "ما حدا",
@@ -189,7 +185,7 @@ _LEVANTINE_CUES: Tuple[str, ...] = (
     "هلّق",
     "بلّش",
     "نبلّش",
-    "عم ",
+    "عم",
     "ناطر",
     "عمّان",
     "بيروت",
@@ -239,8 +235,56 @@ _TECH_CUES: Tuple[str, ...] = (
     "server",
     "سيرفر",
     "كود",
-    "برمج",
+    "برمجة",
+    "مبرمج",
+    "برمجي",
+    "برمجية",
 )
+
+_MODERN_ARABIC_CUES: Tuple[str, ...] = (
+    "الذي",
+    "التي",
+    "الذين",
+    "عندما",
+    "حيث",
+    "دون",
+    "أصبح",
+    "أصبحت",
+    "يصبح",
+    "بسبب",
+    "لذلك",
+    "أيضاً",
+    "فقط",
+    "قبل أن",
+    "بعد أن",
+    "إذا كان",
+    "لا أحد",
+    "في النهاية",
+    "تبيّن",
+    "دائماً",
+    "أولاً",
+    "من أجل",
+    "علاوة على ذلك",
+    "وبالتالي",
+    "ينبغي",
+    "سوف",
+    "يمكن",
+)
+
+
+def _normalize_sample_list(raw_samples: Sequence[str]) -> List[str]:
+    """Strip, enforce minimum sample length (>= 15 chars), deduplicate, and cap to MAX_PERSONAL_PACK_SAMPLES."""
+    cleaned: List[str] = []
+    seen: set[str] = set()
+    for chunk in raw_samples:
+        item = str(chunk or "").replace("\r\n", "\n").strip()
+        if len(item) < 15:
+            continue
+        key = normalize_phrase_key(item[:160])
+        if key and key not in seen:
+            seen.add(key)
+            cleaned.append(item)
+    return cleaned[:MAX_PERSONAL_PACK_SAMPLES]
 
 
 def parse_sample_posts(raw_text: str) -> List[str]:
@@ -260,29 +304,72 @@ def parse_sample_posts(raw_text: str) -> List[str]:
         para_chunks = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
         chunks = para_chunks if len(para_chunks) >= MIN_PERSONAL_PACK_SAMPLES else [text]
 
-    cleaned: List[str] = []
-    seen: set[str] = set()
-    for chunk in chunks:
-        item = chunk.strip()
-        if len(item) < 15:
-            continue
-        key = normalize_phrase_key(item[:160])
-        if key and key not in seen:
-            seen.add(key)
-            cleaned.append(item)
-    return cleaned[:MAX_PERSONAL_PACK_SAMPLES]
+    return _normalize_sample_list(chunks)
 
 
-def _count_cue_hits(normalized_text: str, cues: Sequence[str]) -> int:
+_ASCII_WORD_CHAR_RE = re.compile(r"[a-z0-9_]")
+_ARABIC_WORD_CHAR_RE = re.compile(r"[\u0621-\u064A]")
+
+
+def _compile_cue_pattern(
+    cue: str, *, allow_noun_proclitics: bool = False
+) -> re.Pattern[str]:
+    """
+    Compile a word-boundary-aware pattern on normalized lowercase text so short cues
+    never fire as false-positive substrings (e.g. 'مش' in 'مشكلة', 'ليه' in 'عليه',
+    'زين' in 'تخزين', 'ترى' in 'تريد', 'pr' in 'price', 'dm' in 'admin', 'git' in 'digital').
+    """
+    norm_cue = normalize_arabic_text(cue.lower()).strip()
+    if not norm_cue:
+        return re.compile(r"(?!)")
+
+    parts = [re.escape(tok) for tok in norm_cue.split()]
+    body = r"\s+".join(parts)
+    first_ch = norm_cue[0]
+    last_ch = norm_cue[-1]
+
+    if _ASCII_WORD_CHAR_RE.match(first_ch):
+        prefix = r"(?<![a-z0-9_])"
+    elif _ARABIC_WORD_CHAR_RE.match(first_ch):
+        if allow_noun_proclitics:
+            if norm_cue.startswith("ال") and len(norm_cue) >= 4:
+                # Allow attaching و/ف/ب/ل onto definite-article cues (والسعر / بالسعر / للعميل)
+                stem = re.escape(norm_cue[2:]) if len(parts) == 1 else body[2:]
+                body = f"(?:ال|وال|فال|بال|كال|لل)?{stem}"
+                prefix = r"(?<![\u0621-\u064A])"
+            else:
+                prefix = r"(?<![\u0621-\u064A])(?:وال|فال|بال|كال|لل|ال|[وفبل])?"
+        else:
+            # Dialect function words & cities: allow optional و/ف (or ب on cities/multi-char nouns)
+            if first_ch in ("و", "ف"):
+                prefix = r"(?<![\u0621-\u064A])"
+            elif first_ch in ("ب", "ل"):
+                prefix = r"(?<![\u0621-\u064A])[وف]?"
+            else:
+                prefix = r"(?<![\u0621-\u064A])[وف]?"
+    else:
+        prefix = ""
+
+    if _ASCII_WORD_CHAR_RE.match(last_ch):
+        suffix = r"(?![a-z0-9_])"
+    elif _ARABIC_WORD_CHAR_RE.match(last_ch):
+        suffix = r"(?![\u0621-\u064A])"
+    else:
+        suffix = ""
+
+    return re.compile(f"{prefix}{body}{suffix}")
+
+
+def _count_cue_hits(
+    normalized_text: str,
+    cues: Sequence[str],
+    *,
+    allow_noun_proclitics: bool = False,
+) -> int:
     hits = 0
     for cue in cues:
-        norm_cue = normalize_arabic_text(cue.lower())
-        if not norm_cue:
-            continue
-        if norm_cue.endswith(" "):
-            if f" {norm_cue.strip()} " in f" {normalized_text} ":
-                hits += 1
-        elif norm_cue in normalized_text:
+        pat = _compile_cue_pattern(cue, allow_noun_proclitics=allow_noun_proclitics)
+        if pat.search(normalized_text):
             hits += 1
     return hits
 
@@ -301,8 +388,9 @@ def detect_dialect_and_warmth(
     egy_hits = _count_cue_hits(norm, _EGYPTIAN_CUES)
     gulf_hits = _count_cue_hits(norm, _GULF_CUES)
     lev_hits = _count_cue_hits(norm, _LEVANTINE_CUES)
-    brand_hits = _count_cue_hits(norm, _BRAND_SALES_CUES)
-    tech_hits = _count_cue_hits(norm, _TECH_CUES)
+    modern_hits = _count_cue_hits(norm, _MODERN_ARABIC_CUES)
+    brand_hits = _count_cue_hits(norm, _BRAND_SALES_CUES, allow_noun_proclitics=True)
+    tech_hits = _count_cue_hits(norm, _TECH_CUES, allow_noun_proclitics=True)
 
     egy_prob: Optional[float] = None
     if arabic_chars >= 80:
@@ -320,10 +408,13 @@ def detect_dialect_and_warmth(
         dialect = best_region
     elif best_hits == 1 and (best_region != "egyptian_colloquial" or (egy_prob or 0.5) >= 0.45):
         dialect = best_region
-    elif egy_prob is not None and egy_prob >= 0.70:
-        dialect = "egyptian_colloquial"
     elif egy_prob is not None and egy_prob <= 0.15:
         dialect = "formal_msa"
+    elif modern_hits >= 2:
+        # Clean pan-Arab White Arabic / modern Arabic with zero regional colloquial cues
+        dialect = "professional_modern"
+    elif egy_prob is not None and egy_prob >= 0.70 and modern_hits == 0:
+        dialect = "egyptian_colloquial"
     else:
         dialect = "professional_modern"
 
@@ -349,6 +440,7 @@ def detect_dialect_and_warmth(
         "egyptian_hits": egy_hits,
         "gulf_hits": gulf_hits,
         "levantine_hits": lev_hits,
+        "modern_hits": modern_hits,
         "brand_hits": brand_hits,
         "tech_hits": tech_hits,
         "egyptian_prob": egy_prob,
@@ -750,7 +842,7 @@ def extract_and_save_personal_pack(
     if isinstance(samples_or_raw_text, str):
         samples = parse_sample_posts(samples_or_raw_text)
     else:
-        samples = [str(x).strip() for x in (samples_or_raw_text or []) if str(x).strip()]
+        samples = _normalize_sample_list(list(samples_or_raw_text or []))
 
     mod = extractor_module or PersonalDialectExtractorModule()
     usage = TokenUsage()

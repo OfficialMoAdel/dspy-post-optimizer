@@ -96,6 +96,8 @@ class HillClimbingOptimizer:
         on_status: Optional[Callable[[str], None]] = None,
         on_stream_chunk: Optional[Callable[[str], None]] = None,
         register_pack: Optional[RegisterPack] = None,
+        warmth_level: Optional[str] = None,
+        language: Optional[str] = None,
     ):
         self.generator = generator
         self.evaluator = evaluator
@@ -117,6 +119,8 @@ class HillClimbingOptimizer:
         self.on_status = on_status
         self.on_stream_chunk = on_stream_chunk
         self.register_pack = register_pack
+        self.warmth_level = warmth_level
+        self.language = language
 
     def _emit_status(self, message: str) -> None:
         if self.on_status is not None:
@@ -228,6 +232,8 @@ class HillClimbingOptimizer:
                         strip_numbering=False,
                         banned_phrases=self.banned_phrases,
                         register_pack=self.register_pack,
+                        warmth_level=self.warmth_level,
+                        language=self.language,
                     )
                     fb_usage = self.angle_explorer.last_usage
                 else:
@@ -246,6 +252,8 @@ class HillClimbingOptimizer:
                         on_stream_chunk=self.on_stream_chunk,
                         enable_streaming=self.enable_streaming,
                         register_pack=self.register_pack,
+                        warmth_level=self.warmth_level,
+                        language=self.language,
                     )
                     fb_usage = self.generator.last_usage
 
@@ -257,6 +265,8 @@ class HillClimbingOptimizer:
                 platform=self.platform,
                 banned_phrases=self.banned_phrases,
                 register_pack=self.register_pack,
+                warmth_level=self.warmth_level,
+                language=self.language,
             )
             if not first_val.is_valid:
                 raise RuntimeError(
@@ -334,6 +344,8 @@ class HillClimbingOptimizer:
                             strip_numbering=False,
                             banned_phrases=self.banned_phrases,
                             register_pack=self.register_pack,
+                            warmth_level=self.warmth_level,
+                            language=self.language,
                         )
                         fb_usage = self.angle_explorer.last_usage
                     else:
@@ -352,6 +364,8 @@ class HillClimbingOptimizer:
                             on_stream_chunk=self.on_stream_chunk,
                             enable_streaming=self.enable_streaming,
                             register_pack=self.register_pack,
+                            warmth_level=self.warmth_level,
+                            language=self.language,
                         )
                         fb_usage = self.generator.last_usage
 
@@ -365,6 +379,8 @@ class HillClimbingOptimizer:
                     platform=self.platform,
                     banned_phrases=self.banned_phrases,
                     register_pack=self.register_pack,
+                    warmth_level=self.warmth_level,
+                    language=self.language,
                 )
                 if not cand_val.is_valid:
                     raise ValueError(
@@ -479,6 +495,8 @@ class SurgicalThreadOptimizer:
         on_status: Optional[Callable[[str], None]] = None,
         on_stream_chunk: Optional[Callable[[str], None]] = None,
         register_pack: Optional[RegisterPack] = None,
+        warmth_level: Optional[str] = None,
+        language: Optional[str] = None,
     ):
         self.outliner = outliner
         self.drafter = drafter
@@ -506,6 +524,8 @@ class SurgicalThreadOptimizer:
         self.on_status = on_status
         self.on_stream_chunk = on_stream_chunk
         self.register_pack = register_pack
+        self.warmth_level = warmth_level
+        self.language = language
 
     def _emit_status(self, message: str) -> None:
         if self.on_status is not None:
@@ -600,6 +620,9 @@ class SurgicalThreadOptimizer:
                 style_examples=self.style_examples,
                 platform_context=self.platform_context,
                 banned_phrases=self.banned_phrases,
+                register_pack=self.register_pack,
+                warmth_level=self.warmth_level,
+                language=self.language,
             )
 
             if self.angle_explorer is not None and best_thread:
@@ -623,6 +646,8 @@ class SurgicalThreadOptimizer:
                         strip_numbering=True,
                         banned_phrases=self.banned_phrases,
                         register_pack=self.register_pack,
+                        warmth_level=self.warmth_level,
+                        language=self.language,
                     )
                     if strong_hook:
                         hook_val = PostValidator.validate_single(
@@ -632,6 +657,8 @@ class SurgicalThreadOptimizer:
                             strip_numbering=True,
                             banned_phrases=self.banned_phrases,
                             register_pack=self.register_pack,
+                            warmth_level=self.warmth_level,
+                            language=self.language,
                         )
                         if hook_val.is_valid:
                             best_thread[0] = strong_hook
@@ -757,6 +784,9 @@ class SurgicalThreadOptimizer:
                         banned_phrases=self.banned_phrases,
                         on_stream_chunk=self.on_stream_chunk,
                         enable_streaming=self.enable_streaming,
+                        register_pack=self.register_pack,
+                        warmth_level=self.warmth_level,
+                        language=self.language,
                     )
                 ref_usage = collect_lm_history_usage(
                     snap,
@@ -774,6 +804,8 @@ class SurgicalThreadOptimizer:
                     banned_phrases=self.banned_phrases,
                     register_pack=self.register_pack,
                     enable_ngram_override=False,
+                    warmth_level=self.warmth_level,
+                    language=self.language,
                 )
                 if not slot_val.is_valid:
                     raise ValueError(

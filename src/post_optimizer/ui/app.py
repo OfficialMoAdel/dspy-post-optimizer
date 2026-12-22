@@ -14,7 +14,6 @@ from typing import Dict, Tuple
 
 import dspy
 import streamlit as st
-from dotenv import load_dotenv
 
 from post_optimizer.constants import (
     DEFAULT_ACTIVE_PLATFORMS,
@@ -22,7 +21,6 @@ from post_optimizer.constants import (
     DEFAULT_VOICE_STRATEGY,
     DEFAULT_WARMTH_LEVEL,
     DEFAULT_WORKSPACE_ID,
-    ENV_FILE,
     GEPA_DEFAULT_BUDGET,
     HISTORY_RECENT_COUNT,
     HISTORY_RECENT_INDICATOR,
@@ -148,8 +146,6 @@ from post_optimizer.utils import (
     upsert_voice_profile_record,
     upsert_workspace,
 )
-
-load_dotenv(ENV_FILE)
 
 # Thin wrappers so tests can patch cleanly and UI leverages ui/cache.py
 get_dspy_lm = get_cached_dspy_lm
@@ -294,6 +290,7 @@ def _switch_active_workspace(target_ws: Workspace) -> None:
         persona_id=st.session_state.persona_id,
         arabic_dialect=st.session_state.arabic_dialect,
         register_pack_id=st.session_state.register_pack_id,
+        warmth_level=st.session_state.warmth_level,
     )
 
 
@@ -474,6 +471,9 @@ def render_sidebar_configuration() -> tuple:
                 st.session_state.register_pack_select = ""
                 st.session_state.register_pack_id = ""
                 new_register_pack_id = ""
+            prev_pack_id = str(
+                st.session_state.get("register_pack_id", DEFAULT_REGISTER_PACK_ID) or ""
+            )
             new_register_pack_id = st.selectbox(
                 "Arabic Register Pack",
                 options=pack_ids,
@@ -485,6 +485,10 @@ def render_sidebar_configuration() -> tuple:
                 help="Pluggable Arabic voice pack (Seed Corpus + Preferred Glossary + Platform Tone Shift).",
             )
             warmth_options = ["", *WARMTH_LEVEL_ORDER]
+            if new_register_pack_id != prev_pack_id and new_register_pack_id:
+                # Reset stale Warmth Dial override back to pack default when switching packs
+                st.session_state["warmth_register_dial_slider"] = ""
+                new_warmth_level = ""
             safe_warmth = new_warmth_level if new_warmth_level in warmth_options else ""
             new_warmth_level = st.select_slider(
                 "Warmth / Register Dial",
@@ -836,6 +840,8 @@ def main() -> None:
             campaign_plan=st.session_state.get("campaign_plan"),
             banned_phrases=banned_phrases,
             register_pack=active_register_pack,
+            warmth_level=warmth_level,
+            language=output_language,
         )
         if campaign_trigger is not None:
             brief_txt, camp_pid, chosen_angles = campaign_trigger
@@ -1278,6 +1284,8 @@ def main() -> None:
                             steer_disabled=st.session_state.optimization_running,
                             banned_phrases=banned_phrases,
                             register_pack=active_register_pack,
+                            warmth_level=warmth_level,
+                            language=output_language,
                         )
                     )
 
@@ -1395,6 +1403,8 @@ def main() -> None:
                                         locked_prefix=locked_prefix,
                                         banned_phrases=banned_phrases,
                                         register_pack=active_register_pack,
+                                        warmth_level=warmth_level,
+                                        language=steer_lang,
                                     )
                                 steer_usage = collect_lm_history_usage(
                                     snap,
@@ -1629,6 +1639,8 @@ def main() -> None:
                     banned_phrases=banned_phrases,
                     pricing_map=pricing_map,
                     register_pack=active_register_pack,
+                    warmth_level=warmth_level,
+                    language=output_language,
                 )
             elif optimization_strategy == "pairwise":
                 pairwise_explorer = ParallelAngleExplorerModule()
@@ -1654,6 +1666,8 @@ def main() -> None:
                     banned_phrases=banned_phrases,
                     pricing_map=pricing_map,
                     register_pack=active_register_pack,
+                    warmth_level=warmth_level,
+                    language=output_language,
                 )
             else:
                 gen_mod = TweetGeneratorModule(platform=active_platform)
@@ -1685,6 +1699,8 @@ def main() -> None:
                     banned_phrases=banned_phrases,
                     pricing_map=pricing_map,
                     register_pack=active_register_pack,
+                    warmth_level=warmth_level,
+                    language=output_language,
                 )
 
             manager = OptimizationManager(optimizer)

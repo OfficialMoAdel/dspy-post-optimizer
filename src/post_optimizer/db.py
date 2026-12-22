@@ -16,7 +16,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Union
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 from post_optimizer.constants import (
     DB_FILE,
@@ -54,6 +54,25 @@ from post_optimizer.storage import StorageError, get_default_settings
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = "3"
+_UNSET: Any = object()
+_INITIALIZED_DB_SIGS: Dict[str, Tuple[int, int, int]] = {}
+
+
+def _db_file_sig(path_str: str) -> Optional[Tuple[int, int, int]]:
+    try:
+        st = Path(path_str).stat()
+        return (st.st_dev, st.st_ino, st.st_ctime_ns)
+    except OSError:
+        return None
+
+
+def reset_initialized_db_cache(db_path: Optional[str] = None) -> None:
+    """Clear in-memory schema initialization cache (useful for tests or external DB resets)."""
+    if db_path is None:
+        _INITIALIZED_DB_SIGS.clear()
+    else:
+        resolved = str(Path(db_path).resolve())
+        _INITIALIZED_DB_SIGS.pop(resolved, None)
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -234,15 +253,20 @@ def _normalize_settings_dict(raw: Dict[str, Any]) -> Dict[str, Any]:
 class Database:
     """SQLite (WAL mode) persistence manager for Content Studio v10."""
 
-    def __init__(self, db_path: str = DB_FILE):
+    def __init__(self, db_path: str = DB_FILE, *, ensure_schema: bool = True):
         self.db_path = str(db_path)
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        self.init_schema()
+        if ensure_schema:
+            resolved = str(Path(self.db_path).resolve())
+            sig = _db_file_sig(self.db_path)
+            if sig is None or _INITIALIZED_DB_SIGS.get(resolved) != sig:
+                self.init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self, *, set_wal: bool = False) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=15.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
+        if set_wal:
+            conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
         conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA busy_timeout=5000;")
@@ -250,7 +274,7 @@ class Database:
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
-        conn = self._connect()
+        conn = self._connect(set_wal=False)
         try:
             yield conn
             conn.commit()
@@ -261,7 +285,9 @@ class Database:
             conn.close()
 
     def init_schema(self) -> None:
-        with self.transaction() as conn:
+        conn = self._connect(set_wal=True)
+        try:
+            # Execute DDL outside a managed transaction because executescript() issues an implicit COMMIT.
             conn.executescript(_SCHEMA_SQL)
             # Backwards-compatible online migration for existing v2 SQLite DBs
             ws_cols = {
@@ -276,6 +302,16 @@ class Database:
                 ("schema_version", SCHEMA_VERSION),
             )
             self._ensure_default_workspace_conn(conn)
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            raise StorageError(f"SQLite schema initialization failed ({self.db_path}): {exc}") from exc
+        finally:
+            conn.close()
+
+        sig = _db_file_sig(self.db_path)
+        if sig is not None:
+            _INITIALIZED_DB_SIGS[str(Path(self.db_path).resolve())] = sig
 
     def _ensure_default_workspace_conn(self, conn: sqlite3.Connection) -> None:
         conn.execute(
@@ -396,6 +432,35 @@ class Database:
             cur = conn.execute("DELETE FROM workspaces WHERE id = ?", (workspace_id,))
             return cur.rowcount > 0
 
+    def clear_register_pack_references(self, pack_id: str) -> int:
+        """Clear dangling `default_register_pack` workspace links and `register_pack_id` setting for a deleted pack."""
+        clean_id = (pack_id or "").strip()
+        if not clean_id:
+            return 0
+        now = _now_str()
+        cleared = 0
+        with self.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE workspaces SET default_register_pack = '' WHERE default_register_pack = ?",
+                (clean_id,),
+            )
+            cleared += int(cur.rowcount or 0)
+            row = conn.execute(
+                "SELECT value_json FROM app_settings WHERE key = 'register_pack_id'"
+            ).fetchone()
+            if row is not None:
+                try:
+                    current_val = json.loads(row["value_json"])
+                except Exception:
+                    current_val = None
+                if str(current_val or "").strip() == clean_id:
+                    conn.execute(
+                        "UPDATE app_settings SET value_json = ?, updated_at = ? WHERE key = 'register_pack_id'",
+                        (json.dumps("", ensure_ascii=False), now),
+                    )
+                    cleared += 1
+        return cleared
+
     # ------------------------------------------------------------------
     # Fact Vault
     # ------------------------------------------------------------------
@@ -423,7 +488,7 @@ class Database:
         banned_json = json.dumps(entry.banned_phrases, ensure_ascii=False)
         with self.transaction() as conn:
             if entry.id is not None:
-                conn.execute(
+                cur = conn.execute(
                     """
                     UPDATE fact_vault
                     SET category = ?, content = ?, banned_phrases_json = ?, updated_at = ?
@@ -438,6 +503,10 @@ class Database:
                         entry.workspace_id,
                     ),
                 )
+                if cur.rowcount == 0:
+                    raise StorageError(
+                        f"Fact #{entry.id} not found in workspace '{entry.workspace_id}'."
+                    )
                 fact_id = entry.id
             else:
                 cur = conn.execute(
@@ -491,7 +560,7 @@ class Database:
         variants_json = json.dumps(list(entry.variants or []), ensure_ascii=False)
         with self.transaction() as conn:
             if entry.id is not None:
-                conn.execute(
+                cur = conn.execute(
                     """
                     UPDATE glossary_entries
                     SET source = ?, target = ?, variants_json = ?, kind = ?, priority = ?, updated_at = ?
@@ -508,6 +577,10 @@ class Database:
                         entry.workspace_id,
                     ),
                 )
+                if cur.rowcount == 0:
+                    raise StorageError(
+                        f"Glossary entry #{entry.id} not found in workspace '{entry.workspace_id}'."
+                    )
                 entry_id = entry.id
             else:
                 cur = conn.execute(
@@ -678,18 +751,34 @@ class Database:
     def update_run_feedback(
         self,
         run_id: int,
-        human_final_output: Optional[Union[str, List[str]]] = None,
-        outcome_tag: Optional[str] = None,
+        human_final_output: Any = _UNSET,
+        outcome_tag: Any = _UNSET,
+        *,
+        clear_outcome_tag: bool = False,
     ) -> bool:
+        set_clauses: List[str] = []
+        params: List[Any] = []
+
+        if human_final_output is not _UNSET:
+            if human_final_output is not None:
+                set_clauses.append("human_final_output = ?")
+                params.append(_encode_output(human_final_output))
+        if clear_outcome_tag:
+            set_clauses.append("outcome_tag = NULL")
+        elif outcome_tag is not _UNSET:
+            set_clauses.append("outcome_tag = ?")
+            params.append(outcome_tag)
+
+        if not set_clauses:
+            with self.transaction() as conn:
+                row = conn.execute("SELECT 1 FROM runs WHERE id = ?", (run_id,)).fetchone()
+                return row is not None
+
+        params.append(run_id)
         with self.transaction() as conn:
             cur = conn.execute(
-                """
-                UPDATE runs
-                SET human_final_output = COALESCE(?, human_final_output),
-                    outcome_tag = COALESCE(?, outcome_tag)
-                WHERE id = ?
-                """,
-                (_encode_output(human_final_output), outcome_tag, run_id),
+                f"UPDATE runs SET {', '.join(set_clauses)} WHERE id = ?",
+                params,
             )
             return cur.rowcount > 0
 
@@ -797,11 +886,19 @@ class Database:
                         )
                         conn.execute(
                             """
-                            UPDATE runs SET ai_best_output = ?, tokens_json = ?, cost_usd = ?, models_json = ?
+                            UPDATE runs SET
+                                ai_best_output = ?,
+                                human_final_output = COALESCE(?, human_final_output),
+                                outcome_tag = COALESCE(?, outcome_tag),
+                                tokens_json = ?,
+                                cost_usd = ?,
+                                models_json = ?
                             WHERE id = ?
                             """,
                             (
                                 _encode_output(rec.best_output) or '""',
+                                _encode_output(rec.human_final_output),
+                                rec.outcome_tag,
                                 tokens_json,
                                 float(rec.cost_usd),
                                 models_json,
@@ -954,6 +1051,24 @@ class Database:
             )
             for row in rows
         ]
+
+    def delete_voice_profile(
+        self,
+        workspace_id: str = DEFAULT_WORKSPACE_ID,
+        platform_id: str = "",
+        strategy: Optional[str] = None,
+    ) -> int:
+        sql = "DELETE FROM voice_profiles WHERE workspace_id = ?"
+        params: List[Any] = [workspace_id]
+        if platform_id:
+            sql += " AND platform_id = ?"
+            params.append(platform_id)
+        if strategy:
+            sql += " AND strategy = ?"
+            params.append(strategy)
+        with self.transaction() as conn:
+            cur = conn.execute(sql, params)
+            return int(cur.rowcount or 0)
 
     # ------------------------------------------------------------------
     # App Settings & Input History

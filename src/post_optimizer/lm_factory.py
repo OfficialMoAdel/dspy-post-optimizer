@@ -25,7 +25,11 @@ from post_optimizer.constants import (
     OPENROUTER_MAX_TOKENS,
 )
 
+_HAD_PROCESS_API_KEY = "OPENROUTER_API_KEY" in os.environ
 load_dotenv(ENV_FILE)
+if not _HAD_PROCESS_API_KEY:
+    # Keep live .env reloads authoritative unless OPENROUTER_API_KEY was supplied via process env
+    os.environ.pop("OPENROUTER_API_KEY", None)
 
 _ADAPTER_ATTR_MAP: Dict[str, str] = {
     "xml": "XMLAdapter",
@@ -35,14 +39,15 @@ _ADAPTER_ATTR_MAP: Dict[str, str] = {
 
 
 def get_openrouter_api_key() -> str:
-    """Read OPENROUTER_API_KEY from .env (live) or process environment."""
+    """Read OPENROUTER_API_KEY with process environment taking priority over .env (live reload)."""
+    env_key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
+    if env_key:
+        return env_key
     env_vals = dotenv_values(ENV_FILE) if ENV_FILE.exists() else {}
     file_key = (env_vals.get("OPENROUTER_API_KEY") or "").strip()
-    env_key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
-    api_key = file_key or env_key
-    if not api_key:
+    if not file_key:
         raise ValueError(ERROR_NO_API_KEY)
-    return api_key
+    return file_key
 
 
 def get_api_key_fingerprint() -> str:
@@ -122,7 +127,10 @@ def create_isolated_lm(
             temperature=round(temperature, 2),
             use_cache=use_cache,
         )
-        copy_kwargs: Dict[str, Any] = {"temperature": round(temperature, 2)}
+        copy_kwargs: Dict[str, Any] = {
+            "temperature": round(temperature, 2),
+            "cache": use_cache,
+        }
         if rollout_id is not None and temperature > 0:
             copy_kwargs["rollout_id"] = rollout_id
         return source.copy(**copy_kwargs)

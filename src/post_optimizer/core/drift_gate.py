@@ -15,6 +15,7 @@ Two-layer design acting as a calm "Anti-Bot & Formal-Drift Radar" rather than a 
      preventing false positives on short mixed EN/AR X tweets.
 """
 
+import hashlib
 import math
 import re
 from collections import Counter
@@ -176,11 +177,18 @@ def _compile_arabic_tolerant_pattern(raw_pattern: str) -> re.Pattern[str]:
     # Split on intentional .* wildcard tokens (keep literal text escaped)
     segments = re.split(r"\s*\.\*\s*", pattern_core)
     compiled_segments: List[str] = []
-    for seg in segments:
+    for seg_idx, seg in enumerate(segments):
         if not seg:
             continue
         pieces: List[str] = []
-        for idx, ch in enumerate(seg):
+        seg_start = 0
+        # Handle leading Arabic definite article `ال` (e.g. `الـ performance`) so it also matches `للـ performance`
+        if seg_idx == 0 and len(seg) >= 2 and seg[0] in "اأإآٱ" and seg[1] == "ل":
+            pieces.append(rf"(?:[وفب]?[اأإآٱ]{_DIAC_OPT}ل|ل{_DIAC_OPT}ل){_DIAC_OPT}")
+            seg_start = 2
+
+        for idx in range(seg_start, len(seg)):
+            ch = seg[idx]
             if ch in "اأإآٱ":
                 pieces.append("[اأإآٱ]")
             elif ch in "يى":
@@ -197,16 +205,24 @@ def _compile_arabic_tolerant_pattern(raw_pattern: str) -> re.Pattern[str]:
 
             if _ARABIC_LETTER_RE.match(ch) and idx < len(seg) - 1:
                 pieces.append(_DIAC_OPT)
-        # Allow trailing diacritics/shadda on final Arabic letter
-        if seg and _ARABIC_LETTER_RE.match(seg[-1]):
-            pieces.append(_DIAC_OPT)
+        # Allow trailing diacritics/shadda on final Arabic letter (even if pattern ended with a diacritic)
+        seg_stripped = _ARABIC_DIACRITICS_TATWEEL_RE.sub("", seg)
+        if seg_stripped and _ARABIC_LETTER_RE.match(seg_stripped[-1]):
+            if not pieces or pieces[-1] != _DIAC_OPT:
+                pieces.append(_DIAC_OPT)
         compiled_segments.append("".join(pieces))
 
     body = r"\s*[^\n]{1,60}?\s*".join(compiled_segments)
-    first_ch = pattern_core[0]
-    last_ch = pattern_core[-1]
+    stripped_core = _ARABIC_DIACRITICS_TATWEEL_RE.sub("", pattern_core).strip()
+    if not stripped_core:
+        return re.compile(r"(?!)")
+    first_ch = stripped_core[0]
+    last_ch = stripped_core[-1]
+    has_leading_al = len(stripped_core) >= 2 and stripped_core[0] in "اأإآٱ" and stripped_core[1] == "ل"
     if re.match(r"[A-Za-z0-9_]", first_ch):
         prefix = r"(?<![A-Za-z0-9_])"
+    elif has_leading_al:
+        prefix = r"(?<![\u0621-\u064A])"
     elif _ARABIC_LETTER_RE.match(first_ch):
         if first_ch in ("و", "ف"):
             prefix = r"(?<![\u0621-\u064A])"
@@ -248,21 +264,22 @@ class CharNgramDialectClassifier:
         self._egy_ctx: Counter[str] = Counter()
         self._msa_grams: Counter[str] = Counter()
         self._msa_ctx: Counter[str] = Counter()
-        vocab: set[str] = set()
+        alphabet: set[str] = set()
 
         for text in egyptian_texts:
-            self._add_text(text, self._egy_grams, self._egy_ctx, vocab)
+            self._add_text(text, self._egy_grams, self._egy_ctx, alphabet)
         for text in formal_texts:
-            self._add_text(text, self._msa_grams, self._msa_ctx, vocab)
+            self._add_text(text, self._msa_grams, self._msa_ctx, alphabet)
 
-        self._vocab_size = max(1, len(vocab))
+        # Conditional Lidstone smoothing P(c | ctx) normalizes over next-character alphabet size |Σ|
+        self._vocab_size = max(1, len(alphabet))
 
     def _add_text(
         self,
         text: str,
         gram_counts: Counter[str],
         ctx_counts: Counter[str],
-        vocab: set[str],
+        alphabet: set[str],
     ) -> None:
         norm = normalize_arabic_for_dialect(text)
         if not norm:
@@ -273,7 +290,7 @@ class CharNgramDialectClassifier:
             ctx = gram[:-1]
             gram_counts[gram] += 1
             ctx_counts[ctx] += 1
-            vocab.add(gram)
+            alphabet.add(gram[-1])
 
     def _avg_log_prob(
         self,
@@ -313,7 +330,7 @@ _DEFAULT_CLASSIFIER = CharNgramDialectClassifier(
     egyptian_texts=_BUILTIN_EGYPTIAN_SNIPPETS,
     formal_texts=_BUILTIN_FORMAL_MSA_SNIPPETS,
 )
-_PACK_CLASSIFIER_CACHE: Dict[str, CharNgramDialectClassifier] = {}
+_PACK_CLASSIFIER_CACHE: Dict[str, Tuple[str, CharNgramDialectClassifier]] = {}
 
 
 def _get_classifier_for_pack(
@@ -323,15 +340,18 @@ def _get_classifier_for_pack(
         return _DEFAULT_CLASSIFIER
     if register_pack.dialect != "egyptian_colloquial":
         return _DEFAULT_CLASSIFIER
+    extra_egy = [p.output_text.strip() for p in register_pack.seed_corpus if p.output_text.strip()]
+    if not extra_egy:
+        return _DEFAULT_CLASSIFIER
+    corpus_digest = hashlib.sha1("\x00".join(extra_egy).encode("utf-8")).hexdigest()[:16]
     cached = _PACK_CLASSIFIER_CACHE.get(register_pack.id)
-    if cached is not None:
-        return cached
-    extra_egy = [p.output_text for p in register_pack.seed_corpus if p.output_text.strip()]
+    if cached is not None and cached[0] == corpus_digest:
+        return cached[1]
     clf = CharNgramDialectClassifier(
         egyptian_texts=list(_BUILTIN_EGYPTIAN_SNIPPETS) + extra_egy,
         formal_texts=_BUILTIN_FORMAL_MSA_SNIPPETS,
     )
-    _PACK_CLASSIFIER_CACHE[register_pack.id] = clf
+    _PACK_CLASSIFIER_CACHE[register_pack.id] = (corpus_digest, clf)
     return clf
 
 
@@ -411,33 +431,51 @@ def evaluate_drift(
     drift_rules: Optional[DriftRulesConfig] = None,
     dialect: Optional[str] = None,
     enable_ngram_override: Optional[bool] = None,
+    warmth_level: Optional[str] = None,
+    language: Optional[str] = None,
 ) -> DriftReport:
     """
     Run the two-layer zero-cost Hybrid Anti-Bot & Formal-Drift Gate on `text`.
+    - When `language == "en"`, Arabic drift rules are skipped cleanly.
     - When `register_pack` is supplied, uses its `drift_rules`, `dialect`, and `seed_corpus`.
+    - When `warmth_level` is tuned (e.g. `formal_calm` or `white_arabic`), reconciles
+      `effective_dialect` via `resolve_effective_dialect` so formal output requested by
+      the user is never rejected as formal MSA drift.
     - Anti-bot structural patterns ALWAYS trigger an error + surgical repair hint.
     - Formal-drift markers trigger errors only when count >= `formal_drift_threshold`
-      (and only for `egyptian_colloquial`), preventing false positives on short tweets.
+      (and only for colloquial dialects), preventing false positives on short tweets.
     - Character 4-gram scoring activates ONLY when `arabic_char_count >= min_arabic_chars_for_ngram`.
     """
     raw = (text or "").strip()
     if not raw:
         return DriftReport(is_clean=True)
 
+    arabic_chars = count_arabic_letters(raw)
+    if (language or "").strip().lower() == "en":
+        return DriftReport(is_clean=True, arabic_char_count=arabic_chars)
+
     rules = drift_rules or (
         register_pack.drift_rules
         if register_pack is not None
         else DriftRulesConfig(anti_bot_patterns=list(DEFAULT_ANTI_BOT_PATTERNS))
     )
-    effective_dialect = (
-        dialect
-        or (register_pack.dialect if register_pack is not None else "")
-        or ""
-    ).strip()
+    if dialect and dialect.strip():
+        effective_dialect = dialect.strip()
+    elif warmth_level and warmth_level.strip():
+        from post_optimizer.platforms import resolve_effective_dialect
+
+        effective_dialect = resolve_effective_dialect(
+            arabic_dialect=register_pack.dialect if register_pack is not None else "",
+            register_pack=register_pack,
+            warmth_level=warmth_level,
+        )
+    else:
+        effective_dialect = (
+            register_pack.dialect if register_pack is not None else ""
+        ).strip()
     is_colloquial = is_colloquial_dialect(effective_dialect)
     is_egyptian = effective_dialect == "egyptian_colloquial"
     dialect_label = _dialect_display_label(effective_dialect)
-    arabic_chars = count_arabic_letters(raw)
 
     bot_matches, formal_matches, formal_hit_count = _scan_drift_details(
         raw,

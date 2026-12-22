@@ -16,7 +16,7 @@ from post_optimizer.constants import (
     TWEET_MAX_LENGTH,
 )
 from post_optimizer.core.evaluator import TweetEvaluatorModule
-from post_optimizer.core.validators import PostValidator, copy_lm_preserving_temp
+from post_optimizer.core.validators import PostValidator, repair_lm_context
 from post_optimizer.helpers import (
     clean_tweet_text,
     collect_lm_history_usage,
@@ -174,6 +174,8 @@ class ParallelAngleExplorerModule(dspy.Module):
         repair_invalid: bool = True,
         banned_phrases: Optional[Sequence[str]] = None,
         register_pack: Optional[RegisterPack] = None,
+        warmth_level: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> Tuple[List[Dict[str, str]], List[Tuple[str, str]], List[Tuple[str, str]]]:
         """Generate 3 angles in parallel, validate through PostValidator, and optionally repair invalid ones."""
         self.last_usage = TokenUsage()
@@ -242,6 +244,8 @@ class ParallelAngleExplorerModule(dspy.Module):
                 strip_numbering=strip_numbering,
                 banned_phrases=banned_phrases,
                 register_pack=register_pack,
+                warmth_level=warmth_level,
+                language=language,
             )
 
             # One lightweight deterministic repair pass if a parallel angle overflowed/had preamble
@@ -251,8 +255,7 @@ class ParallelAngleExplorerModule(dspy.Module):
                         f"{style_text}\n\nCRITICAL REPAIR REQUIREMENT: {val.feedback_line()}"
                     )
                     if active_lm is not None:
-                        repair_lm = copy_lm_preserving_temp(active_lm, idx + 1)
-                        with dspy.context(lm=repair_lm):
+                        with repair_lm_context(active_lm, idx + 1):
                             rep_pred = self.angle_drafter(
                                 input_text=input_text,
                                 angle=angle,
@@ -284,6 +287,8 @@ class ParallelAngleExplorerModule(dspy.Module):
                         strip_numbering=strip_numbering,
                         banned_phrases=banned_phrases,
                         register_pack=register_pack,
+                        warmth_level=warmth_level,
+                        language=language,
                     )
                     if rep_val.is_valid:
                         post_text = rep_text
@@ -321,6 +326,8 @@ class ParallelAngleExplorerModule(dspy.Module):
         strip_numbering: bool = False,
         banned_phrases: Optional[Sequence[str]] = None,
         register_pack: Optional[RegisterPack] = None,
+        warmth_level: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> Tuple[str, List[Dict[str, str]]]:
         target_platform = platform or PlatformProfile(
             id="x_single" if counts_urls_as_23 else "custom",
@@ -344,6 +351,8 @@ class ParallelAngleExplorerModule(dspy.Module):
             repair_invalid=False,
             banned_phrases=banned_phrases,
             register_pack=register_pack,
+            warmth_level=warmth_level,
+            language=language,
         )
 
         pool = valid_drafts or fallback_non_empty
@@ -387,6 +396,8 @@ class ParallelAngleExplorerModule(dspy.Module):
             strip_numbering=strip_numbering,
             banned_phrases=banned_phrases,
             register_pack=register_pack,
+            warmth_level=warmth_level,
+            language=language,
         )
         if best_val.is_valid:
             return best_post, candidates_meta
@@ -427,6 +438,8 @@ class PairwiseTournamentOptimizer:
         pricing_map: Optional[Dict[str, ModelPricing]] = None,
         on_status: Optional[Callable[[str], None]] = None,
         register_pack: Optional[RegisterPack] = None,
+        warmth_level: Optional[str] = None,
+        language: Optional[str] = None,
     ):
         self.angle_explorer = angle_explorer
         self.pairwise_judge = pairwise_judge
@@ -444,6 +457,8 @@ class PairwiseTournamentOptimizer:
         self.pricing_map = pricing_map
         self.on_status = on_status
         self.register_pack = register_pack
+        self.warmth_level = warmth_level
+        self.language = language
 
     def _emit_status(self, message: str) -> None:
         if self.on_status is not None:
@@ -479,6 +494,8 @@ class PairwiseTournamentOptimizer:
                 repair_invalid=True,
                 banned_phrases=self.banned_phrases,
                 register_pack=self.register_pack,
+                warmth_level=self.warmth_level,
+                language=self.language,
             )
         gen_usage = collect_lm_history_usage(
             snap_gen,
@@ -523,6 +540,7 @@ class PairwiseTournamentOptimizer:
                 f"⚖️ Running Pairwise Tournament across {len(contenders)} valid angles..."
             )
             snap_eval = snapshot_lm_history(eval_lm)
+            judge_fallback_usage = TokenUsage()
             with self._ctx(eval_lm):
                 for challenger_idx in range(1, len(contenders)):
                     champ = contenders[champion_idx]
@@ -536,13 +554,16 @@ class PairwiseTournamentOptimizer:
                         label_a=champ["angle"],
                         label_b=challenger["angle"],
                     )
+                    judge_fallback_usage = (
+                        judge_fallback_usage + self.pairwise_judge.last_usage
+                    )
                     matchups.append(matchup)
                     if matchup.winner == "B":
                         champion_idx = challenger_idx
             eval_usage = eval_usage + collect_lm_history_usage(
                 snap_eval,
                 eval_lm,
-                fallback_usage=self.pairwise_judge.last_usage,
+                fallback_usage=judge_fallback_usage,
                 pricing_map=self.pricing_map,
             )
 

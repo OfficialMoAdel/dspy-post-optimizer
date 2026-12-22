@@ -23,7 +23,7 @@ from post_optimizer.constants import (
     DEFAULT_ARABIC_DIALECT,
     DEFAULT_CAMPAIGN_ANGLE_IDS,
 )
-from post_optimizer.core.validators import PostValidator, copy_lm_preserving_temp
+from post_optimizer.core.validators import PostValidator, repair_lm_context
 from post_optimizer.helpers import (
     clean_tweet_text,
     collect_lm_history_usage,
@@ -337,6 +337,8 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
                     custom_max_chars=per_item_budget,
                     banned_phrases=banned_phrases,
                     register_pack=register_pack,
+                    warmth_level=warmth_level,
+                    language=language,
                 )
                 if not val.is_valid and self.repair_attempts > 0:
                     repaired_parts, repaired_vis, repair_val = self._repair_multi(
@@ -347,6 +349,8 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
                         active_lm=active_lm,
                         banned_phrases=banned_phrases,
                         register_pack=register_pack,
+                        warmth_level=warmth_level,
+                        language=language,
                     )
                     if repair_val.is_valid:
                         cleaned_parts = repaired_parts
@@ -389,6 +393,8 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
                     custom_max_chars=per_item_budget,
                     banned_phrases=banned_phrases,
                     register_pack=register_pack,
+                    warmth_level=warmth_level,
+                    language=language,
                 )
                 if not val.is_valid and self.repair_attempts > 0:
                     repaired_txt, repaired_vis, repair_val = self._repair_single(
@@ -399,6 +405,8 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
                         active_lm=active_lm,
                         banned_phrases=banned_phrases,
                         register_pack=register_pack,
+                        warmth_level=warmth_level,
+                        language=language,
                     )
                     if repair_val.is_valid:
                         text = repaired_txt
@@ -467,6 +475,8 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
         active_lm: Any,
         banned_phrases: Optional[Sequence[str]] = None,
         register_pack: Optional[RegisterPack] = None,
+        warmth_level: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> Tuple[str, str, ValidationResult]:
         kwargs = dict(ex.inputs())
         kwargs["platform_context"] = (
@@ -474,8 +484,7 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
         )
         try:
             if active_lm is not None:
-                repair_lm = copy_lm_preserving_temp(active_lm, 1)
-                with dspy.context(lm=repair_lm):
+                with repair_lm_context(active_lm, 1):
                     pred = self.single_writer(**kwargs)
             else:
                 pred = self.single_writer(**kwargs)
@@ -491,6 +500,8 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
                     custom_max_chars=per_item_budget,
                     banned_phrases=banned_phrases,
                     register_pack=register_pack,
+                    warmth_level=warmth_level,
+                    language=language,
                 ),
             )
         except Exception as exc:
@@ -513,6 +524,8 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
         active_lm: Any,
         banned_phrases: Optional[Sequence[str]] = None,
         register_pack: Optional[RegisterPack] = None,
+        warmth_level: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> Tuple[List[str], str, ValidationResult]:
         kwargs = dict(ex.inputs())
         kwargs["platform_context"] = (
@@ -520,8 +533,7 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
         )
         try:
             if active_lm is not None:
-                repair_lm = copy_lm_preserving_temp(active_lm, 1)
-                with dspy.context(lm=repair_lm):
+                with repair_lm_context(active_lm, 1):
                     pred = self.multi_writer(**kwargs)
             else:
                 pred = self.multi_writer(**kwargs)
@@ -542,6 +554,8 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
                     custom_max_chars=per_item_budget,
                     banned_phrases=banned_phrases,
                     register_pack=register_pack,
+                    warmth_level=warmth_level,
+                    language=language,
                 ),
             )
         except Exception as exc:

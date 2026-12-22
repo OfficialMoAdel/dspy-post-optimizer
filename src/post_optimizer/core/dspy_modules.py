@@ -51,6 +51,7 @@ from post_optimizer.core.validators import (
     PostValidator,
     copy_lm_preserving_temp,
     make_single_post_reward,
+    repair_lm_context,
     run_with_optional_stream,
 )
 
@@ -58,6 +59,7 @@ __all__ = [
     "PostValidator",
     "make_single_post_reward",
     "copy_lm_preserving_temp",
+    "repair_lm_context",
     "run_with_optional_stream",
     "normalize_platform_id",
     "ContentRouter",

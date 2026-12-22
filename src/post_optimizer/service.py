@@ -30,6 +30,7 @@ from post_optimizer.constants import (
     DEFAULT_WORKSPACE_ID,
     ENV_FILE,
     GLOSSARY_KINDS,
+    INGEST_MAX_BYTES,
     OPENROUTER_API_BASE,
     WARMTH_LEVEL_ORDER,
 )
@@ -103,6 +104,7 @@ from post_optimizer.models import (
     IngestResult,
     OptimizationRecord,
     RegisterPack,
+    TokenUsage,
     Workspace,
 )
 from post_optimizer.platforms import (
@@ -268,6 +270,10 @@ def extract_personal_pack_payload(
         p = Path(file_path.strip()).expanduser()
         if not p.is_file():
             raise FileNotFoundError(f"Sample file not found: {p}")
+        if p.stat().st_size > INGEST_MAX_BYTES:
+            raise ValueError(
+                f"Sample file '{p.name}' exceeds {INGEST_MAX_BYTES // (1024 * 1024)} MiB limit."
+            )
         source_input = p.read_text(encoding="utf-8")
     elif samples_text and samples_text.strip():
         source_input = samples_text
@@ -564,9 +570,9 @@ def doctor_payload(
     file_key_present = bool((env_vals.get("OPENROUTER_API_KEY") or "").strip())
     env_key_present = bool((os.getenv("OPENROUTER_API_KEY") or "").strip())
     key_source = (
-        "env_file"
-        if file_key_present
-        else ("env_var" if env_key_present else "missing")
+        "env_var"
+        if env_key_present
+        else ("env_file" if file_key_present else "missing")
     )
     key_ok = key_source != "missing"
     checks["api_key"] = {
@@ -655,9 +661,10 @@ def doctor_payload(
         and bool(checks["register_packs"]["ok"])
         and bool(checks["api_key"]["ok"])
     )
+    network_ok = bool(checks["network"]["ok"]) if check_network else True
     live_ok = bool(checks["live_call"]["ok"]) if live_check else True
     return {
-        "healthy": core_ok and live_ok,
+        "healthy": core_ok and network_ok and live_ok,
         "core_healthy": core_ok,
         "checks": checks,
     }
@@ -669,6 +676,8 @@ def validate_post_payload(
     workspace_id: str = DEFAULT_WORKSPACE_ID,
     extra_banned_phrases: Optional[Sequence[str]] = None,
     register_pack_id: Optional[str] = None,
+    warmth_level: Optional[str] = None,
+    language: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Deterministic platform constraint + Fact Vault banned_phrases + Hybrid Drift Gate + AI-slop checker ($0)."""
     ws = _resolve_workspace(workspace_id)
@@ -683,6 +692,15 @@ def validate_post_payload(
     active_pack = get_register_pack(resolved_pack_id) if resolved_pack_id else None
     if resolved_pack_id and active_pack is None and explicit_pack:
         raise ValueError(f"Register pack '{resolved_pack_id}' not found.")
+
+    resolved_warmth = (warmth_level or "").strip()
+    if resolved_warmth.lower() in ("none", "off", "auto"):
+        resolved_warmth = ""
+    elif resolved_warmth and resolved_warmth not in WARMTH_LEVEL_ORDER:
+        raise ValueError(
+            f"Invalid warmth_level '{resolved_warmth}'. Choose one of: {', '.join(WARMTH_LEVEL_ORDER)}."
+        )
+    resolved_lang = (language or "").strip() or None
 
     facts = list_facts(workspace_id=ws.id)
     _, ws_banned = format_fact_vault_for_prompt(facts)
@@ -705,6 +723,8 @@ def validate_post_payload(
             custom_max_chars=per_item,
             banned_phrases=combined_banned,
             register_pack=active_pack,
+            warmth_level=resolved_warmth or None,
+            language=resolved_lang,
         )
         joined = "\n\n".join(parts)
     else:
@@ -714,10 +734,17 @@ def validate_post_payload(
             platform=prof,
             banned_phrases=combined_banned,
             register_pack=active_pack,
+            warmth_level=resolved_warmth or None,
+            language=resolved_lang,
         )
         joined = text
 
-    drift_report = evaluate_drift(joined, register_pack=active_pack)
+    drift_report = evaluate_drift(
+        joined,
+        register_pack=active_pack,
+        warmth_level=resolved_warmth or None,
+        language=resolved_lang,
+    )
     return {
         "platform_id": prof.id,
         "workspace_id": ws.id,
@@ -757,6 +784,10 @@ def ingest_source_payload(
         p = Path(file_path.strip()).expanduser()
         if not p.is_file():
             raise IngestError(f"File not found: {p}")
+        if p.stat().st_size > INGEST_MAX_BYTES:
+            raise IngestError(
+                f"File '{p.name}' exceeds {INGEST_MAX_BYTES // (1024 * 1024)} MiB limit."
+            )
         result = ingest_uploaded_file(p.name, p.read_bytes())
     elif markdown_text and markdown_text.strip():
         result = ingest_markdown_text(markdown_text, filename=filename or "note.md")
@@ -933,10 +964,13 @@ def generate_post_payload(
             cost_usd = res.usage.cost_usd
         else:
             last_step = None
+            agg_usage = TokenUsage()
             for step in optimizer_override.optimize(idea):
                 last_step = step
-                total_tokens += step.step_usage.total_tokens
-                cost_usd += step.step_usage.cost_usd
+                agg_usage = agg_usage + step.step_usage
+            usage_dict = agg_usage.model_dump()
+            total_tokens = agg_usage.total_tokens
+            cost_usd = agg_usage.cost_usd
             if last_step is not None:
                 best_content = last_step.best_content
                 best_score = round(last_step.evaluation.weighted_score(), 2)
@@ -969,12 +1003,17 @@ def generate_post_payload(
             enable_streaming=False,
             banned_phrases=banned_phrases,
             register_pack=active_pack,
+            warmth_level=cfg["warmth_level"],
+            language=cfg["language"],
         )
         last_step = None
+        agg_usage = TokenUsage()
         for step in opt.optimize(idea):
             last_step = step
-            total_tokens += step.step_usage.total_tokens
-            cost_usd += step.step_usage.cost_usd
+            agg_usage = agg_usage + step.step_usage
+        usage_dict = agg_usage.model_dump()
+        total_tokens = agg_usage.total_tokens
+        cost_usd = agg_usage.cost_usd
         if last_step is not None:
             best_content = last_step.best_content
             best_score = round(last_step.evaluation.weighted_score(), 2)
@@ -1003,12 +1042,17 @@ def generate_post_payload(
             polish_draft=polish_draft,
             banned_phrases=banned_phrases,
             register_pack=active_pack,
+            warmth_level=cfg["warmth_level"],
+            language=cfg["language"],
         )
         last_step = None
+        agg_usage = TokenUsage()
         for step in opt.optimize(idea):
             last_step = step
-            total_tokens += step.step_usage.total_tokens
-            cost_usd += step.step_usage.cost_usd
+            agg_usage = agg_usage + step.step_usage
+        usage_dict = agg_usage.model_dump()
+        total_tokens = agg_usage.total_tokens
+        cost_usd = agg_usage.cost_usd
         if last_step is not None:
             best_content = last_step.best_content
             best_score = round(last_step.evaluation.weighted_score(), 2)
@@ -1033,6 +1077,8 @@ def generate_post_payload(
             polish_draft=polish_draft,
             banned_phrases=banned_phrases,
             register_pack=active_pack,
+            warmth_level=cfg["warmth_level"],
+            language=cfg["language"],
         )
         res = pw.run(idea)
         best_content = res.best_content
@@ -1076,7 +1122,12 @@ def generate_post_payload(
         if isinstance(best_content, list)
         else str(best_content)
     )
-    drift_report = evaluate_drift(joined_for_slop, register_pack=active_pack)
+    drift_report = evaluate_drift(
+        joined_for_slop,
+        register_pack=active_pack,
+        warmth_level=cfg["warmth_level"],
+        language=cfg["language"],
+    )
     payload: Dict[str, Any] = {
         "run_id": run_id,
         "workspace_id": ws.id,
@@ -1226,6 +1277,7 @@ def cascade_repurpose_payload(
     arabic_dialect: Optional[str] = None,
     register_pack_id: Optional[str] = None,
     warmth_level: Optional[str] = None,
+    voice_strategy: Optional[str] = None,
     target_parts: int = 5,
     model: Optional[str] = None,
     adapter_key: Optional[str] = None,
@@ -1243,6 +1295,7 @@ def cascade_repurpose_payload(
         arabic_dialect=arabic_dialect,
         register_pack_id=register_pack_id,
         warmth_level=warmth_level,
+        voice_strategy=voice_strategy,
         model=model,
         adapter_key=adapter_key,
     )
@@ -1264,6 +1317,14 @@ def cascade_repurpose_payload(
         if isinstance(anchor_content, list)
         else str(anchor_content)
     )
+    merged_style, _ = _prepare_style_and_voice(
+        workspace=ws,
+        platform_id=targets[0] if len(targets) == 1 else src_prof.id,
+        query_text=concept,
+        voice_strategy=cfg["voice_strategy"],
+        use_compiled_voice=cfg["use_compiled_voice"],
+        register_pack=active_pack,
+    )
 
     gen_lm = generator_lm or create_isolated_lm(cfg["model"], use_cache=cfg["use_cache"])
     adapter = get_dspy_adapter(cfg["adapter_key"])
@@ -1279,6 +1340,7 @@ def cascade_repurpose_payload(
             persona=cfg["persona"],
             language=cfg["language"],
             arabic_dialect=cfg["arabic_dialect"],
+            style_examples=merged_style,
             target_parts=target_parts,
             fact_vault_text=fact_vault_text,
             banned_phrases=banned_phrases,
@@ -1322,7 +1384,7 @@ def cascade_repurpose_payload(
             register_pack=active_pack,
             query_text=query_ctx,
             workspace_glossary=ws_glossary,
-            style_examples=[],
+            style_examples=merged_style,
             fact_vault_text=fact_vault_text,
             platform_context="\n\n".join(
                 f"--- {pid} ---\n{txt}" for pid, txt in per_target_ctx.items()

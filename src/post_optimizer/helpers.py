@@ -200,8 +200,12 @@ def collect_lm_history_usage(
     per_lm_start = snapshot[1] if isinstance(snapshot, tuple) else snapshot
 
     combined = TokenUsage()
+    seen_lm_ids: set[int] = set()
     for lm in lms:
-        if lm is not None and hasattr(lm, "history") and isinstance(lm.history, list):
+        if lm is None or id(lm) in seen_lm_ids:
+            continue
+        seen_lm_ids.add(id(lm))
+        if hasattr(lm, "history") and isinstance(lm.history, list):
             start_idx = per_lm_start.get(id(lm), 0)
             if len(lm.history) > start_idx:
                 lm_model = str(getattr(lm, "model", "") or "")
@@ -345,16 +349,56 @@ def has_ai_preamble(tweet: str) -> bool:
     return any(lower.startswith(prefix) for prefix in AI_PREAMBLE_PREFIXES)
 
 
+_ARABIC_DIACRITIC_CHAR_RE = re.compile(r"[\u064B-\u065F\u0670\u0640]")
+_ARABIC_LETTER_CHAR_RE = re.compile(r"[\u0621-\u064A]")
+_ARABIC_DIAC_OPT = r"[\u064B-\u065F\u0670\u0640]*"
+
+
 def _phrase_pattern(phrase: str) -> re.Pattern[str]:
-    """Build a case-insensitive regex matching English word boundaries and Arabic substrings cleanly."""
+    """
+    Build a case-insensitive regex matching English word boundaries and Arabic phrases
+    tolerantly across hamza/alef variants (ا/أ/إ/آ/ٱ), teh marbuta (ة/ه), alef maqsura (ى/ي),
+    diacritics/tatweel, and whitespace runs.
+    """
     cleaned = phrase.strip()
-    escaped = re.escape(cleaned)
+    if not cleaned:
+        return re.compile(r"(?!)")
+
+    pieces: List[str] = []
+    idx = 0
+    length = len(cleaned)
+    while idx < length:
+        ch = cleaned[idx]
+        if ch.isspace():
+            while idx < length and cleaned[idx].isspace():
+                idx += 1
+            pieces.append(r"\s+")
+            continue
+        if _ARABIC_DIACRITIC_CHAR_RE.match(ch):
+            idx += 1
+            continue
+        if ch in "اأإآٱ":
+            pieces.append("[اأإآٱ]" + _ARABIC_DIAC_OPT)
+        elif ch in "يى":
+            pieces.append("[يى]" + _ARABIC_DIAC_OPT)
+        elif ch in "هة":
+            pieces.append("[هة]" + _ARABIC_DIAC_OPT)
+        elif _ARABIC_LETTER_CHAR_RE.match(ch):
+            pieces.append(re.escape(ch) + _ARABIC_DIAC_OPT)
+        else:
+            pieces.append(re.escape(ch))
+        idx += 1
+
+    if not pieces:
+        return re.compile(r"(?!)")
+
+    body = "".join(pieces)
     # Apply word-boundary guards when phrase starts/ends with ASCII word characters
     starts_ascii_word = bool(re.match(r"^[A-Za-z0-9_]", cleaned))
     ends_ascii_word = bool(re.search(r"[A-Za-z0-9_]$", cleaned))
     prefix = r"(?<![A-Za-z0-9_])" if starts_ascii_word else ""
     suffix = r"(?![A-Za-z0-9_])" if ends_ascii_word else ""
-    return re.compile(f"{prefix}{escaped}{suffix}", re.IGNORECASE)
+    return re.compile(f"{prefix}{body}{suffix}", re.IGNORECASE)
 
 
 def find_banned_phrases(

@@ -13,6 +13,7 @@ from post_optimizer.constants import (
     MAX_SCORE,
     MIN_SCORE,
 )
+from post_optimizer.core.validators import repair_lm_context
 from post_optimizer.helpers import (
     extract_prediction_usage,
     format_categories_for_prompt,
@@ -182,10 +183,9 @@ class TweetEvaluatorModule(dspy.Module):
         for attempt in range(self.max_retries + 1):
             try:
                 if attempt > 0 and dspy.settings.lm is not None:
-                    retry_lm = dspy.settings.lm.copy(
-                        temperature=0.2, rollout_id=attempt
-                    )
-                    with dspy.context(lm=retry_lm):
+                    with repair_lm_context(
+                        dspy.settings.lm, attempt, temperature_override=0.2
+                    ):
                         result = self.evaluate(
                             original_text=original_text,
                             current_best_tweet=current_best_tweet,
@@ -254,10 +254,9 @@ class ThreadEvaluatorModule(dspy.Module):
         for attempt in range(self.max_retries + 1):
             try:
                 if attempt > 0 and dspy.settings.lm is not None:
-                    retry_lm = dspy.settings.lm.copy(
-                        temperature=0.2, rollout_id=attempt
-                    )
-                    with dspy.context(lm=retry_lm):
+                    with repair_lm_context(
+                        dspy.settings.lm, attempt, temperature_override=0.2
+                    ):
                         result = self.evaluate(
                             original_text=original_text,
                             current_best_thread=formatted_best,

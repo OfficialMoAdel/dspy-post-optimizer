@@ -77,16 +77,49 @@ def save_custom_register_pack(
 def delete_custom_register_pack(
     pack_id: str,
     custom_dir: Optional[str] = None,
+    *,
+    cleanup_db_refs: bool = True,
 ) -> bool:
-    """Delete a custom Register Pack JSON from `custom_dir` (never deletes bundled packs)."""
+    """
+    Delete a custom Register Pack file from `custom_dir` (never deletes bundled packs).
+    Matches both `{pack_id}.json/.yaml/.yml` filenames and files whose internal `pack.id`
+    equals `pack_id`, then clears dangling workspace/settings references if no bundled pack
+    with the same ID remains.
+    """
     safe_id = validate_pack_id(pack_id)
     user_dir = Path(custom_dir) if custom_dir is not None else Path(REGISTER_PACKS_DIR)
+    resolved_user_dir = user_dir.resolve()
+    deleted = False
+
     for ext in (".json", ".yaml", ".yml"):
         candidate = (user_dir / f"{safe_id}{ext}").resolve()
-        if user_dir.resolve() in candidate.parents and candidate.is_file():
+        if resolved_user_dir in candidate.parents and candidate.is_file():
             candidate.unlink()
-            return True
-    return False
+            deleted = True
+
+    # Also locate custom pack files whose filename differs from internal `pack.id`
+    for file_path in _iter_pack_files(user_dir):
+        resolved_fp = file_path.resolve()
+        if resolved_user_dir not in resolved_fp.parents:
+            continue
+        try:
+            loaded = load_register_pack_file(file_path)
+        except Exception:
+            continue
+        if (loaded.id or "").strip().lower() == safe_id:
+            if file_path.is_file():
+                file_path.unlink()
+                deleted = True
+
+    if deleted and cleanup_db_refs and get_register_pack(safe_id, custom_dir=custom_dir) is None:
+        try:
+            from post_optimizer.utils import clear_register_pack_references
+
+            clear_register_pack_references(safe_id)
+        except Exception:
+            pass
+
+    return deleted
 
 
 def load_register_pack_file(path: Path) -> RegisterPack:
@@ -186,6 +219,13 @@ def get_platform_register_shift(pack: RegisterPack, platform_id: str) -> str:
     return (pack.platform_register_shifts.get(resolved) or "").strip()
 
 
+def _prompt_warmth_label(warmth_id: str, dialect: str) -> str:
+    """Avoid leaking 'egyptian' into non-Egyptian Register Pack prompts while preserving Egyptian IDs."""
+    if warmth_id == "educated_egyptian" and dialect != "egyptian_colloquial":
+        return "educated_colloquial"
+    return warmth_id
+
+
 def format_register_pack_context(
     pack: RegisterPack,
     platform_id: str,
@@ -193,8 +233,9 @@ def format_register_pack_context(
 ) -> str:
     """Format active Register Pack directives, platform tone shift, and code-switching policy for prompt injection."""
     effective_warmth = (warmth_override or "").strip() or pack.warmth_level
+    prompt_warmth = _prompt_warmth_label(effective_warmth, pack.dialect)
     lines: List[str] = [
-        f"Active Register Pack: {pack.name} (id={pack.id}, warmth={effective_warmth})."
+        f"Active Register Pack: {pack.name} (id={pack.id}, warmth={prompt_warmth})."
     ]
     shift = get_platform_register_shift(pack, platform_id)
     if shift:

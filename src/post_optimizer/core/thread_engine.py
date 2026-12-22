@@ -12,7 +12,7 @@ import dspy
 from post_optimizer.constants import REFINE_MAX_ATTEMPTS, TWEET_MAX_LENGTH
 from post_optimizer.core.validators import (
     PostValidator,
-    copy_lm_preserving_temp,
+    repair_lm_context,
     run_with_optional_stream,
 )
 from post_optimizer.helpers import (
@@ -27,6 +27,7 @@ from post_optimizer.models import (
     CategoryConfig,
     FailedAttempt,
     PlatformProfile,
+    RegisterPack,
     ThreadBeat,
     TokenUsage,
     ValidationResult,
@@ -185,6 +186,9 @@ class ThreadDrafterModule(dspy.Module):
         style_examples: Optional[List[str]] = None,
         platform_context: str = "",
         banned_phrases: Optional[Sequence[str]] = None,
+        register_pack: Optional[RegisterPack] = None,
+        warmth_level: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> List[str]:
         self.last_usage = TokenUsage()
         base_style = format_style_examples(
@@ -209,8 +213,7 @@ class ThreadDrafterModule(dspy.Module):
                 style_examples=style_payload,
             )
             if attempt > 0 and active_lm is not None:
-                repair_lm = copy_lm_preserving_temp(active_lm, attempt)
-                with dspy.context(lm=repair_lm):
+                with repair_lm_context(active_lm, attempt):
                     result = self.base_draft(**call_kwargs)
             else:
                 result = self.base_draft(**call_kwargs)
@@ -227,6 +230,9 @@ class ThreadDrafterModule(dspy.Module):
                 expected_count=len(beats),
                 custom_max_chars=max_chars,
                 banned_phrases=banned_phrases,
+                register_pack=register_pack,
+                warmth_level=warmth_level,
+                language=language,
             )
             last_val = val
             if val.is_valid:
@@ -242,6 +248,9 @@ class ThreadDrafterModule(dspy.Module):
                 expected_count=None,
                 custom_max_chars=max_chars,
                 banned_phrases=banned_phrases,
+                register_pack=register_pack,
+                warmth_level=warmth_level,
+                language=language,
             ).is_valid
         ):
             return cleaned
@@ -284,6 +293,9 @@ class SurgicalTweetRefinerModule(dspy.Module):
         banned_phrases: Optional[Sequence[str]] = None,
         on_stream_chunk: Optional[Callable[[str], None]] = None,
         enable_streaming: bool = False,
+        register_pack: Optional[RegisterPack] = None,
+        warmth_level: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> str:
         self.last_usage = TokenUsage()
         base_failures = format_failed_attempts(failed_attempts or [])
@@ -323,8 +335,7 @@ class SurgicalTweetRefinerModule(dspy.Module):
                     **call_kwargs,
                 )
             elif attempt > 0 and active_lm is not None:
-                repair_lm = copy_lm_preserving_temp(active_lm, attempt)
-                with dspy.context(lm=repair_lm):
+                with repair_lm_context(active_lm, attempt):
                     pred = self.base_refine(**call_kwargs)
             else:
                 pred = self.base_refine(**call_kwargs)
@@ -337,6 +348,10 @@ class SurgicalTweetRefinerModule(dspy.Module):
                 custom_max_chars=max_chars,
                 strip_numbering=True,
                 banned_phrases=banned_phrases,
+                register_pack=register_pack,
+                enable_ngram_override=False,
+                warmth_level=warmth_level,
+                language=language,
             )
             last_val = val
             if val.is_valid:

@@ -38,6 +38,7 @@ from post_optimizer.service import (
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "post-optimizer"
+MAX_MCP_MESSAGE_BYTES = 10 * 1024 * 1024  # 10 MiB hard frame cap
 
 _PLATFORM_ENUM = list(PLATFORM_PROFILES.keys())
 _WARMTH_ENUM = ["auto", *WARMTH_LEVEL_ORDER]
@@ -113,6 +114,8 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 },
                 "workspace_id": {"type": "string", "default": DEFAULT_WORKSPACE_ID},
                 "register_pack_id": {"type": "string"},
+                "warmth_level": {"type": "string", "enum": _WARMTH_ENUM},
+                "language": {"type": "string", "enum": ["auto", "en", "ar"]},
                 "extra_banned_phrases": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -372,6 +375,8 @@ class PostOptimizerMCPServer:
             workspace_id=str(args.get("workspace_id") or DEFAULT_WORKSPACE_ID),
             extra_banned_phrases=args.get("extra_banned_phrases") or [],
             register_pack_id=args.get("register_pack_id"),
+            warmth_level=args.get("warmth_level"),
+            language=args.get("language"),
         )
 
     @staticmethod
@@ -560,7 +565,22 @@ class PostOptimizerMCPServer:
 
         req_id = message.get("id")
         method = str(message.get("method") or "")
-        params = message.get("params") or {}
+        raw_params = message.get("params")
+        if raw_params is None:
+            params: Dict[str, Any] = {}
+        elif isinstance(raw_params, dict):
+            params = raw_params
+        else:
+            if "id" not in message:
+                return None
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {
+                    "code": -32602,
+                    "message": "Invalid params: expected a JSON object.",
+                },
+            }
 
         # Notifications have no 'id' and must NOT emit a response
         if "id" not in message:
@@ -673,11 +693,24 @@ class PostOptimizerMCPServer:
         }
 
 
+def _read_exact(stream: BinaryIO, length: int) -> bytes:
+    """Read exactly `length` bytes from `stream`, looping cleanly across partial pipe reads."""
+    chunks = bytearray()
+    remaining = length
+    while remaining > 0:
+        chunk = stream.read(remaining)
+        if not chunk:
+            break
+        chunks.extend(chunk)
+        remaining -= len(chunk)
+    return bytes(chunks)
+
+
 def _read_mcp_message(stream: BinaryIO) -> Optional[Tuple[bytes, str]]:
     """
     Read one MCP JSON-RPC message from `stream`.
     Returns `(payload_bytes, framing_mode)` where framing_mode is `'ndjson'` or `'lsp'`,
-    or `None` on EOF.
+    or `None` on EOF. Raises `ValueError` on malformed or oversized LSP headers.
     """
     while True:
         first_line = stream.readline()
@@ -697,11 +730,27 @@ def _read_mcp_message(stream: BinaryIO) -> Optional[Tuple[bytes, str]]:
                 if b":" in hdr_line:
                     k, v = hdr_line.split(b":", 1)
                     headers[k.strip().lower()] = v.strip()
-            length = int(headers[b"content-length"])
-            body = stream.read(length)
+            raw_len = headers[b"content-length"]
+            try:
+                length = int(raw_len)
+            except ValueError as exc:
+                raise ValueError(f"Invalid Content-Length header: {raw_len!r}") from exc
+            if length < 0 or length > MAX_MCP_MESSAGE_BYTES:
+                raise ValueError(
+                    f"Content-Length {length} out of bounds (0..{MAX_MCP_MESSAGE_BYTES})."
+                )
+            body = _read_exact(stream, length)
+            if len(body) < length:
+                raise ValueError(
+                    f"Truncated LSP message body (expected {length} bytes, got {len(body)})."
+                )
             return body, "lsp"
 
         # Newline-delimited JSON framing (MCP 2024-11-05+ standard)
+        if len(stripped) > MAX_MCP_MESSAGE_BYTES:
+            raise ValueError(
+                f"NDJSON message exceeds maximum allowed size ({MAX_MCP_MESSAGE_BYTES} bytes)."
+            )
         return stripped, "ndjson"
 
 
@@ -730,7 +779,19 @@ def run_stdio_server(
     writer = out_stream or sys.stdout.buffer
 
     while True:
-        item = _read_mcp_message(reader)
+        try:
+            item = _read_mcp_message(reader)
+        except ValueError as exc:
+            _write_mcp_message(
+                writer,
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32700, "message": f"Parse error: {exc}"},
+                },
+                framing="lsp",
+            )
+            continue
         if item is None:
             break
         raw_bytes, framing = item

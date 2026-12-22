@@ -19,7 +19,7 @@ import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import dspy
 import requests
@@ -175,16 +175,50 @@ def validate_public_url(
         raise IngestError(f"Hostname '{host}' resolved to no IP addresses.")
 
     for ip_str in resolved_ips:
+        clean_ip = ip_str.split("%", 1)[0].strip()
         try:
-            ip_obj = ipaddress.ip_address(ip_str)
-        except ValueError:
-            continue
+            ip_obj = ipaddress.ip_address(clean_ip)
+        except ValueError as exc:
+            raise IngestError(
+                f"Blocked hostname '{host}' resolving to unparseable IP ({ip_str})."
+            ) from exc
         if _is_disallowed_ip(ip_obj):
             raise IngestError(
                 f"Blocked hostname '{host}' resolving to non-public IP ({ip_str})."
             )
 
     return cleaned
+
+
+def _read_bounded_response_text(resp: Any, max_bytes: int) -> str:
+    """Read HTTP response text safely without buffering unbounded payloads into RAM."""
+    iter_content = getattr(resp, "iter_content", None)
+    if callable(iter_content):
+        buf = bytearray()
+        try:
+            for chunk in iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                if isinstance(chunk, str):
+                    chunk = chunk.encode("utf-8", errors="replace")
+                remaining = max_bytes - len(buf)
+                if remaining <= 0:
+                    break
+                buf.extend(chunk[:remaining])
+                if len(buf) >= max_bytes:
+                    break
+        finally:
+            close_fn = getattr(resp, "close", None)
+            if callable(close_fn):
+                close_fn()
+        return bytes(buf).decode("utf-8", errors="replace")
+
+    raw_content = getattr(resp, "content", None)
+    if isinstance(raw_content, (bytes, bytearray)):
+        if len(raw_content) > max_bytes:
+            raw_content = raw_content[:max_bytes]
+        return bytes(raw_content).decode("utf-8", errors="replace")
+    return str(getattr(resp, "text", "") or "")[:max_bytes]
 
 
 def _safe_http_get(
@@ -195,7 +229,7 @@ def _safe_http_get(
     http_get: Optional[Callable[..., Any]] = None,
     resolver: Optional[Callable[..., Any]] = None,
 ) -> Tuple[int, str, Dict[str, str]]:
-    """Fetch a public URL safely with SSRF checks on initial URL & redirects, plus byte cap."""
+    """Fetch a public URL safely with SSRF checks on initial URL & redirects, plus bounded streaming."""
     safe_url = validate_public_url(url, resolver=resolver)
     req_headers = {"User-Agent": USER_AGENT}
     if headers:
@@ -204,34 +238,44 @@ def _safe_http_get(
     getter = http_get or requests.get
     current_url = safe_url
     resp = None
+    max_redirects = 3
 
-    for _ in range(4):  # Follow at most 3 redirects, validating every hop
-        resp = getter(
-            current_url,
-            headers=req_headers,
-            timeout=timeout,
-            allow_redirects=False,
-        )
+    for hop in range(max_redirects + 1):
+        try:
+            resp = getter(
+                current_url,
+                headers=req_headers,
+                timeout=timeout,
+                allow_redirects=False,
+                stream=True,
+            )
+        except requests.RequestException as exc:
+            raise IngestError(f"HTTP request failed for '{current_url}': {exc}") from exc
+        except OSError as exc:
+            raise IngestError(f"Network error while fetching '{current_url}': {exc}") from exc
+
         status = int(getattr(resp, "status_code", 200))
         resp_headers = dict(getattr(resp, "headers", {}) or {})
         if status in (301, 302, 303, 307, 308):
-            location = resp_headers.get("Location") or resp_headers.get("location")
+            location = (resp_headers.get("Location") or resp_headers.get("location") or "").strip()
+            close_fn = getattr(resp, "close", None)
+            if callable(close_fn):
+                close_fn()
             if not location:
                 break
-            current_url = validate_public_url(location, resolver=resolver)
+            if hop >= max_redirects:
+                raise IngestError(
+                    f"Too many HTTP redirects (>{max_redirects}) while fetching '{url}'."
+                )
+            resolved_next = urljoin(current_url, location)
+            current_url = validate_public_url(resolved_next, resolver=resolver)
             continue
         break
 
     assert resp is not None
     status = int(getattr(resp, "status_code", 200))
     resp_headers = dict(getattr(resp, "headers", {}) or {})
-    raw_content = getattr(resp, "content", None)
-    if isinstance(raw_content, (bytes, bytearray)):
-        if len(raw_content) > max_bytes:
-            raw_content = raw_content[:max_bytes]
-        text = raw_content.decode("utf-8", errors="replace")
-    else:
-        text = str(getattr(resp, "text", "") or "")[:max_bytes]
+    text = _read_bounded_response_text(resp, max_bytes=max_bytes)
     return status, text, resp_headers
 
 
@@ -435,6 +479,12 @@ def _ingest_github_url(
     else:
         warnings.append(f"GitHub README unavailable (HTTP {rm_status}).")
 
+    if meta_status != 200 and rm_status != 200:
+        raise IngestError(
+            f"GitHub repository '{owner}/{repo}' could not be fetched "
+            f"(metadata HTTP {meta_status}, README HTTP {rm_status})."
+        )
+
     title = str(repo_meta.get("full_name") or f"{owner}/{repo}")
     desc = str(repo_meta.get("description") or "").strip()
     homepage = str(repo_meta.get("homepage") or "").strip()
@@ -531,12 +581,10 @@ def _ingest_youtube_url(
         short_desc = meta_desc
 
     transcript_text = ""
-    tracks_match = re.search(
-        r'"captionTracks"\s*:\s*(\[.*?\])', page_html, flags=re.DOTALL
-    )
-    if tracks_match:
+    tracks_key_match = re.search(r'"captionTracks"\s*:\s*', page_html)
+    if tracks_key_match:
         try:
-            tracks = json.loads(tracks_match.group(1))
+            tracks, _ = json.JSONDecoder().raw_decode(page_html, tracks_key_match.end())
             if isinstance(tracks, list) and tracks:
                 picked = tracks[0]
                 for tr in tracks:
@@ -726,8 +774,9 @@ def _clean_markdown_body(md_text: str) -> str:
         text,
         flags=re.MULTILINE,
     )
-    text = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1 (\2)", text)
+    # Process Markdown images BEFORE links so `![alt](https://...)` is not mangled into `!alt (url)`
     text = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1 (\2)", text)
     text = re.sub(r"^#{1,6}\s+", "", text, flags=re.MULTILINE)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()

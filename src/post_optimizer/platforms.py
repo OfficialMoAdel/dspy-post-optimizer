@@ -23,7 +23,10 @@ from post_optimizer.models import (
     WarmthPreset,
 )
 
-_URL_PRESENT_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_URL_PRESENT_RE = re.compile(
+    r"https?://[^\s<>\"'()]+|(?<![A-Za-z0-9_])www\.[^\s<>\"'()]+",
+    re.IGNORECASE,
+)
 _OBSIDIAN_LINK_RE = re.compile(r"\[\[[^\]]+\]\]")
 _METRICS_PRESENT_RE = re.compile(r"\b\d+(?:[.,]\d+)?%?(?:\s*(?:EGP|USD|\$|جنيه|ساعة|دقيقة|ms|x))?\b")
 
@@ -510,6 +513,36 @@ def get_warmth_preset(warmth_level: Optional[str]) -> Optional[WarmthPreset]:
     return WARMTH_LEVEL_PRESETS.get(clean)
 
 
+def resolve_effective_dialect(
+    arabic_dialect: str = DEFAULT_ARABIC_DIALECT,
+    register_pack: Optional[RegisterPack] = None,
+    warmth_level: Optional[str] = None,
+) -> str:
+    """
+    Resolve the single authoritative Arabic dialect across `register_pack`, `arabic_dialect`,
+    and `warmth_level` so prompts and Drift Gate never contradict each other.
+    - `formal_calm` -> `formal_msa`
+    - `white_arabic` -> `professional_modern`
+    - `educated_egyptian` / `warm_brand` -> preserve active colloquial dialect (Egyptian/Gulf/Levantine)
+      or shift non-colloquial defaults to `egyptian_colloquial`.
+    """
+    base_dialect = (
+        (register_pack.dialect if register_pack and register_pack.dialect else arabic_dialect)
+        or DEFAULT_ARABIC_DIALECT
+    ).strip()
+    warmth_preset = get_warmth_preset(warmth_level)
+    if warmth_preset is None:
+        return base_dialect
+    if warmth_preset.id == "formal_calm":
+        return "formal_msa"
+    if warmth_preset.id == "white_arabic":
+        return "professional_modern"
+    # Warmth is colloquial (`educated_egyptian` or `warm_brand`): keep regional colloquial dialect if set
+    if base_dialect.endswith("_colloquial"):
+        return base_dialect
+    return warmth_preset.recommended_dialect or "egyptian_colloquial"
+
+
 def get_steering_preset(preset_id: str) -> SteeringPreset:
     return STEERING_PRESETS[preset_id]
 
@@ -551,19 +584,20 @@ def build_platform_context_note(
     warmth_level: Optional[str] = None,
 ) -> str:
     """Build concise platform + persona + language + dialect + Warmth Dial + Register Pack + conditional Glossary + Fact Vault guidance."""
-    effective_dialect = (
-        register_pack.dialect
-        if register_pack and register_pack.dialect
-        else arabic_dialect
+    effective_dialect = resolve_effective_dialect(
+        arabic_dialect=arabic_dialect,
+        register_pack=register_pack,
+        warmth_level=warmth_level,
     )
     dialect = get_arabic_dialect_preset(effective_dialect)
     warmth_preset = get_warmth_preset(warmth_level)
+    is_strict_english = (language or "").strip().lower() == "en"
     if language == "ar":
         lang_rule = (
             f"Output Language: Write strictly in natural Arabic (العربية). "
             f"Arabic Dialect Style ({dialect.label}): {dialect.guidance}"
         )
-    elif language == "en":
+    elif is_strict_english:
         lang_rule = "Output Language: Write strictly in natural, fluent English."
     else:
         lang_rule = (
@@ -589,9 +623,23 @@ def build_platform_context_note(
     )
     lines.append(lang_rule)
 
-    if warmth_preset is not None and language in ("ar", "auto"):
+    if warmth_preset is not None and not is_strict_english:
+        pack_warmth_lbl = (
+            "educated_colloquial"
+            if register_pack is not None
+            and register_pack.warmth_level == "educated_egyptian"
+            and register_pack.dialect != "egyptian_colloquial"
+            else (register_pack.warmth_level if register_pack is not None else "")
+        )
+        tuned_warmth_lbl = (
+            "educated_colloquial"
+            if warmth_preset.id == "educated_egyptian"
+            and register_pack is not None
+            and register_pack.dialect != "egyptian_colloquial"
+            else warmth_preset.id
+        )
         override_note = (
-            f" (User tuned dial from pack default '{register_pack.warmth_level}' to '{warmth_preset.id}' — respect this reader distance while keeping pack glossary & rules.)"
+            f" (User tuned dial from pack default '{pack_warmth_lbl}' to '{tuned_warmth_lbl}' — respect this reader distance while keeping pack glossary & rules.)"
             if register_pack is not None and register_pack.warmth_level != warmth_preset.id
             else ""
         )
@@ -599,7 +647,7 @@ def build_platform_context_note(
             f"Warmth / Register Dial ({warmth_preset.label}): {warmth_preset.guidance}{override_note}"
         )
 
-    if register_pack is not None:
+    if register_pack is not None and not is_strict_english:
         from post_optimizer.core.register_packs import format_register_pack_context
 
         lines.append("")
@@ -625,6 +673,10 @@ def build_platform_context_note(
             pack_entries=register_pack.glossary if register_pack else None,
             workspace_entries=workspace_glossary,
         )
+        if is_strict_english:
+            merged_glossary = [
+                g for g in merged_glossary if g.kind in ("keep_english", "brand_term")
+            ]
         matched_glossary = match_glossary_entries(input_text, merged_glossary)
         glossary_block = format_glossary_for_prompt(matched_glossary)
         if glossary_block:

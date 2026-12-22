@@ -3,7 +3,8 @@ Deterministic PostValidator hard gate, temp-preserving LM copy helper,
 and double-billing-safe streaming helper (dspy.streamify).
 """
 
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 import dspy
 
@@ -37,6 +38,8 @@ class PostValidator:
         register_pack: Optional[RegisterPack] = None,
         drift_rules: Optional[DriftRulesConfig] = None,
         enable_ngram_override: Optional[bool] = None,
+        warmth_level: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> ValidationResult:
         max_chars = (
             custom_max_chars if custom_max_chars is not None else platform.max_chars
@@ -75,6 +78,8 @@ class PostValidator:
                 register_pack=register_pack,
                 drift_rules=drift_rules,
                 enable_ngram_override=enable_ngram_override,
+                warmth_level=warmth_level,
+                language=language,
             )
             errors.extend(drift.errors)
             warnings.extend(drift.warnings)
@@ -114,6 +119,8 @@ class PostValidator:
         banned_phrases: Optional[Sequence[str]] = None,
         register_pack: Optional[RegisterPack] = None,
         drift_rules: Optional[DriftRulesConfig] = None,
+        warmth_level: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> ValidationResult:
         max_chars = (
             custom_max_chars if custom_max_chars is not None else platform.max_chars
@@ -163,6 +170,8 @@ class PostValidator:
                 joined,
                 register_pack=register_pack,
                 drift_rules=drift_rules,
+                warmth_level=warmth_level,
+                language=language,
             )
             errors.extend(drift.errors)
             warnings.extend(drift.warnings)
@@ -222,6 +231,48 @@ def copy_lm_preserving_temp(lm: Any, rollout_offset: int) -> Any:
     if base_temp is not None:
         copy_kwargs["temperature"] = base_temp
     return lm.copy(**copy_kwargs)
+
+
+@contextmanager
+def repair_lm_context(
+    active_lm: Any,
+    rollout_offset: int,
+    *,
+    temperature_override: Optional[float] = None,
+) -> Iterator[Any]:
+    """
+    Run a repair/retry LM call on an isolated copy with a fresh rollout_id while merging
+    newly recorded `.history` entries back into `active_lm.history` on exit (even on error),
+    so `collect_lm_history_usage` accurately accounts for repair/retry tokens and USD cost.
+    """
+    if active_lm is None:
+        yield None
+        return
+
+    if temperature_override is not None:
+        child_lm = active_lm.copy(
+            temperature=temperature_override,
+            rollout_id=rollout_offset,
+        )
+    else:
+        child_lm = copy_lm_preserving_temp(active_lm, rollout_offset)
+
+    child_history = getattr(child_lm, "history", None)
+    start_len = len(child_history) if isinstance(child_history, list) else 0
+    try:
+        with dspy.context(lm=child_lm):
+            yield child_lm
+    finally:
+        parent_history = getattr(active_lm, "history", None)
+        new_history = getattr(child_lm, "history", None)
+        if (
+            isinstance(parent_history, list)
+            and isinstance(new_history, list)
+            and child_lm is not active_lm
+            and parent_history is not new_history
+            and len(new_history) > start_len
+        ):
+            parent_history.extend(new_history[start_len:])
 
 
 def run_with_optional_stream(

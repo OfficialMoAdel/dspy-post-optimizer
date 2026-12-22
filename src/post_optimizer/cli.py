@@ -32,6 +32,7 @@ from post_optimizer.constants import (
     DEFAULT_WORKSPACE_ID,
     FACT_VAULT_CATEGORIES,
     GLOSSARY_KINDS,
+    INGEST_MAX_BYTES,
     WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.helpers import format_thread_for_export, parse_banned_phrases_text
@@ -430,6 +431,8 @@ def _cmd_validate(args: argparse.Namespace) -> int:
         workspace_id=args.workspace,
         extra_banned_phrases=extra_banned,
         register_pack_id=args.pack,
+        warmth_level=args.warmth,
+        language=args.language,
     )
     if args.json:
         _print_json(res)
@@ -455,15 +458,16 @@ def _cmd_validate(args: argparse.Namespace) -> int:
 
 
 def _cmd_ingest(args: argparse.Namespace) -> int:
-    res = ingest_source_payload(
-        url=args.url,
-        file_path=args.file,
-        save_to_vault=args.save_vault,
-        workspace_id=args.workspace,
-        enrich_with_ai=args.ai,
-        model=args.model,
-        adapter_key=args.adapter,
-    )
+    with contextlib.redirect_stdout(sys.stderr):
+        res = ingest_source_payload(
+            url=args.url,
+            file_path=args.file,
+            save_to_vault=args.save_vault,
+            workspace_id=args.workspace,
+            enrich_with_ai=args.ai,
+            model=args.model,
+            adapter_key=args.adapter,
+        )
     if args.json:
         _print_json(res)
     else:
@@ -593,14 +597,28 @@ def _cmd_campaign(args: argparse.Namespace) -> int:
 
 
 def _cmd_cascade(args: argparse.Namespace) -> int:
-    raw = _resolve_input_text(
-        text=args.text,
-        file_path=args.file,
-        workspace_id=args.workspace,
-    )
+    if args.text and args.text.strip():
+        raw = args.text.strip()
+    elif args.file and args.file.strip():
+        p = Path(args.file.strip()).expanduser()
+        if not p.is_file():
+            raise FileNotFoundError(f"Anchor post file not found: {p}")
+        if p.stat().st_size > INGEST_MAX_BYTES:
+            raise ValueError(
+                f"Anchor post file '{p.name}' exceeds {INGEST_MAX_BYTES // (1024 * 1024)} MiB limit."
+            )
+        raw = p.read_text(encoding="utf-8").strip()
+        if not raw:
+            raise ValueError(f"Anchor post file is empty: {p}")
+    elif not sys.stdin.isatty():
+        raw = sys.stdin.read().strip()
+        if not raw:
+            raise ValueError("Provide --text, --file, or pipe anchor post text via stdin.")
+    else:
+        raise ValueError("Provide --text, --file, or pipe anchor post text via stdin.")
     src_prof = get_platform_profile(args.source_platform)
     anchor_content: object = (
-        [p.strip() for p in raw.split("\n---\n") if p.strip()]
+        [p.strip() for p in raw.replace("\r\n", "\n").split("\n---\n") if p.strip()]
         if src_prof.kind == "multi"
         else raw
     )
@@ -795,6 +813,13 @@ def build_parser() -> argparse.ArgumentParser:
     v_p.add_argument("--platform", default="x_single", choices=list(PLATFORM_PROFILES.keys()))
     v_p.add_argument("--workspace", default=DEFAULT_WORKSPACE_ID)
     v_p.add_argument("--pack", default=None, help="Register Pack ID (or 'off')")
+    v_p.add_argument(
+        "--warmth",
+        default=None,
+        choices=["auto", *WARMTH_LEVEL_ORDER],
+        help="Optional Warmth / Register Dial override for Drift Gate validation",
+    )
+    v_p.add_argument("--language", default=None, choices=["auto", "en", "ar"])
     v_p.add_argument("--text", default=None)
     v_p.add_argument("--file", default=None)
     v_p.add_argument("--banned", default="", help="Extra comma-separated banned phrases")
@@ -891,7 +916,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["auto", *WARMTH_LEVEL_ORDER],
         help="Warmth / Register Dial level (formal_calm, white_arabic, educated_egyptian, warm_brand, or auto)",
     )
-    c_p.add_argument("--voice-strategy", default=None)
+    c_p.add_argument(
+        "--voice-strategy",
+        default=None,
+        choices=["dynamic_few_shot", "gepa", "hybrid"],
+    )
     c_p.add_argument("--parts", type=int, default=5)
     c_p.add_argument("--model", default=None)
     c_p.add_argument("--adapter", default=None)

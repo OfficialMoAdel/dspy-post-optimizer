@@ -39,6 +39,7 @@ from post_optimizer.constants import (
     PLATFORM_CATEGORIES_FILE,
     SETTINGS_FILE,
     THREAD_CATEGORIES_FILE,
+    WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.helpers import normalize_categories
 from post_optimizer.lm_factory import get_available_adapters
@@ -189,6 +190,9 @@ def load_settings(settings_file: str = SETTINGS_FILE) -> Dict[str, Any]:
 
                 if merged.get("arabic_dialect") not in ARABIC_DIALECT_PRESETS:
                     merged["arabic_dialect"] = DEFAULT_ARABIC_DIALECT
+
+                if merged.get("warmth_level") not in ("", *WARMTH_LEVEL_ORDER):
+                    merged["warmth_level"] = DEFAULT_WARMTH_LEVEL
 
                 if merged.get("studio_mode") not in ("creator", "lab"):
                     merged["studio_mode"] = DEFAULT_STUDIO_MODE

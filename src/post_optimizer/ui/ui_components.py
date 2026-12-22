@@ -27,6 +27,7 @@ from post_optimizer.constants import (
     GEPA_MIN_BUDGET,
     GEPA_MIN_EXAMPLES,
     GLOSSARY_KINDS,
+    INGEST_MAX_BYTES,
     LANGUAGE_OPTIONS,
     MAX_SCORE,
     OUTCOME_TAG_HIGH,
@@ -558,11 +559,23 @@ def render_route_recommendation(rec: Optional[RouteRecommendation]) -> Optional[
 
 def _pack_highlight_kwargs(
     register_pack: Optional[RegisterPack],
+    *,
+    warmth_level: Optional[str] = None,
+    language: Optional[str] = None,
 ) -> Dict[str, Any]:
+    if (language or "").strip().lower() == "en":
+        return {"anti_bot_patterns": []}
     if register_pack is None:
         return {}
+    from post_optimizer.platforms import resolve_effective_dialect
+
     rules = register_pack.drift_rules
-    is_colloquial = is_colloquial_dialect(register_pack.dialect)
+    effective_dialect = resolve_effective_dialect(
+        arabic_dialect=register_pack.dialect,
+        register_pack=register_pack,
+        warmth_level=warmth_level,
+    )
+    is_colloquial = is_colloquial_dialect(effective_dialect)
     return {
         "anti_bot_patterns": list(rules.anti_bot_patterns) if rules.anti_bot_patterns else None,
         "formal_drift_markers": (
@@ -586,6 +599,8 @@ def render_preview_workspace(
     steer_disabled: bool = False,
     banned_phrases: Optional[List[str]] = None,
     register_pack: Optional[RegisterPack] = None,
+    warmth_level: Optional[str] = None,
+    language: Optional[str] = None,
 ) -> Tuple[Optional[Union[str, List[str]]], Optional[int], Optional[str]]:
     """
     Render the main Preview tab:
@@ -704,7 +719,9 @@ def render_preview_workspace(
         return saved_edit, switched_angle_idx, None
 
     # Rendered Native Preview (Multi-Part vs Single with Fold Line & AI-Slop / Drift Highlighter)
-    hl_kwargs = _pack_highlight_kwargs(register_pack)
+    hl_kwargs = _pack_highlight_kwargs(
+        register_pack, warmth_level=warmth_level, language=language
+    )
     if platform.kind == "multi" and isinstance(best_content, list):
         budget = thread_tweet_max_length(
             reserve_numbering=add_numbering and platform.id == "x_thread",
@@ -739,7 +756,12 @@ def render_preview_workspace(
                 f"{html.escape(', '.join(detected_slop_all))}</div>",
                 unsafe_allow_html=True,
             )
-        drift_rep = evaluate_drift("\n\n".join(best_content), register_pack=register_pack)
+        drift_rep = evaluate_drift(
+            "\n\n".join(best_content),
+            register_pack=register_pack,
+            warmth_level=warmth_level,
+            language=language,
+        )
         if drift_rep.errors or drift_rep.warnings:
             msgs = drift_rep.errors + drift_rep.warnings
             cls = "drift-note" if drift_rep.errors else "slop-note"
@@ -796,7 +818,12 @@ def render_preview_workspace(
                 f"{html.escape(', '.join(detected_slop))}</div>",
                 unsafe_allow_html=True,
             )
-        drift_rep = evaluate_drift(text, register_pack=register_pack)
+        drift_rep = evaluate_drift(
+            text,
+            register_pack=register_pack,
+            warmth_level=warmth_level,
+            language=language,
+        )
         if drift_rep.errors or drift_rep.warnings:
             msgs = drift_rep.errors + drift_rep.warnings
             cls = "drift-note" if drift_rep.errors else "slop-note"
@@ -1705,10 +1732,24 @@ def render_personal_pack_extractor_panel(
         )
         effective_raw = raw_samples
         if uploaded_samples is not None and not raw_samples.strip():
-            try:
-                effective_raw = uploaded_samples.getvalue().decode("utf-8", errors="replace")
-            except Exception:
+            file_size = getattr(uploaded_samples, "size", None)
+            if isinstance(file_size, int) and file_size > INGEST_MAX_BYTES:
+                st.warning(
+                    f"Uploaded sample file exceeds {INGEST_MAX_BYTES // (1024 * 1024)} MiB limit."
+                )
                 effective_raw = ""
+            else:
+                try:
+                    raw_upload = uploaded_samples.getvalue()
+                    if len(raw_upload) > INGEST_MAX_BYTES:
+                        st.warning(
+                            f"Uploaded sample file exceeds {INGEST_MAX_BYTES // (1024 * 1024)} MiB limit."
+                        )
+                        effective_raw = ""
+                    else:
+                        effective_raw = raw_upload.decode("utf-8", errors="replace")
+                except Exception:
+                    effective_raw = ""
 
         parsed_preview = parse_sample_posts(effective_raw)
         st.caption(
@@ -2175,6 +2216,8 @@ def render_campaign_generator_tab(
     campaign_plan: Optional[CampaignPlan],
     banned_phrases: Optional[List[str]] = None,
     register_pack: Optional[RegisterPack] = None,
+    warmth_level: Optional[str] = None,
+    language: Optional[str] = None,
 ) -> Tuple[Optional[Tuple[str, str, List[str]]], Optional[Tuple[str, Union[str, List[str]]]]]:
     """
     Weekly Multi-Angle Campaign tab: turn one product sheet/note into 3–5 distinct posts.
@@ -2294,7 +2337,9 @@ def render_campaign_generator_tab(
                     st.error(item.error)
                     continue
 
-                camp_hl_kwargs = _pack_highlight_kwargs(register_pack)
+                camp_hl_kwargs = _pack_highlight_kwargs(
+                    register_pack, warmth_level=warmth_level, language=language
+                )
                 if item.kind == "multi" and isinstance(item.content, list):
                     for p_idx, part in enumerate(item.content):
                         rtl_cls = " rtl-box" if is_rtl_text(part) else ""

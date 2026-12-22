@@ -7,7 +7,7 @@ from typing import List, Optional, Sequence
 
 import dspy
 
-from post_optimizer.core.validators import PostValidator, copy_lm_preserving_temp
+from post_optimizer.core.validators import PostValidator, repair_lm_context
 from post_optimizer.helpers import (
     clean_tweet_text,
     extract_prediction_usage,
@@ -45,9 +45,9 @@ def enforce_locked_prefix(output_text: str, locked_prefix: str) -> str:
     if not cleaned:
         return prefix
 
-    # Already starts verbatim with locked_prefix -> preserve exact suffix
+    # Already starts verbatim with locked_prefix -> preserve exact suffix cleanly without leading spaces
     if cleaned.startswith(prefix):
-        rest = cleaned[len(prefix) :].lstrip("\n")
+        rest = cleaned[len(prefix) :].strip()
         return f"{prefix}\n\n{rest}".strip() if rest else prefix
 
     # Split rewritten output into lines; drop any rewritten line 1 that attempted to mimic/replace the hook
@@ -114,6 +114,8 @@ class SurgicalPostSteererModule(dspy.Module):
         locked_prefix: str = "",
         banned_phrases: Optional[Sequence[str]] = None,
         register_pack: Optional[RegisterPack] = None,
+        warmth_level: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> SteerResult:
         self.last_usage = TokenUsage()
         prefix = (locked_prefix or "").strip()
@@ -140,8 +142,7 @@ class SurgicalPostSteererModule(dspy.Module):
                 max_chars=self.platform.max_chars,
             )
             if attempt > 0 and active_lm is not None:
-                repair_lm = copy_lm_preserving_temp(active_lm, attempt)
-                with dspy.context(lm=repair_lm):
+                with repair_lm_context(active_lm, attempt):
                     pred = self.steer(**call_kwargs)
             else:
                 pred = self.steer(**call_kwargs)
@@ -155,6 +156,8 @@ class SurgicalPostSteererModule(dspy.Module):
                 platform=self.platform,
                 banned_phrases=banned_phrases,
                 register_pack=register_pack,
+                warmth_level=warmth_level,
+                language=language,
             )
             last_val = val
             if val.is_valid:

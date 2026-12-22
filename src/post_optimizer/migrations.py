@@ -10,7 +10,7 @@ import logging
 import shutil
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from post_optimizer.constants import (
     BACKUP_DIR,
@@ -24,7 +24,7 @@ from post_optimizer.constants import (
     DEFAULT_WORKSPACE_NAME,
     PROFILE_FILENAMES,
 )
-from post_optimizer.db import Database
+from post_optimizer.db import Database, _db_file_sig
 from post_optimizer.models import MigrationReport, VoiceProfileRecord, Workspace
 from post_optimizer.storage import (
     load_all_platform_categories,
@@ -34,6 +34,13 @@ from post_optimizer.storage import (
 )
 
 logger = logging.getLogger(__name__)
+
+_MIGRATED_DB_CACHE: Dict[Tuple[str, str], Tuple[Tuple[int, int, int], Optional[str]]] = {}
+
+
+def reset_migration_cache() -> None:
+    """Clear in-memory migration memoization (useful for tests)."""
+    _MIGRATED_DB_CACHE.clear()
 
 _LEGACY_JSON_NAMES = (
     "settings.json",
@@ -168,14 +175,32 @@ def migrate_json_to_sqlite(
         )
     )
 
+    resolved_db_key = (str(Path(db_path).resolve()), str(resolved_data_dir.resolve()))
+    if not force:
+        cached = _MIGRATED_DB_CACHE.get(resolved_db_key)
+        if cached is not None:
+            cached_sig, cached_backup_dir = cached
+            current_sig = _db_file_sig(str(db_path))
+            if current_sig is not None and current_sig == cached_sig:
+                return MigrationReport(
+                    migrated=False,
+                    already_migrated=True,
+                    db_path=str(db_path),
+                    backup_dir=cached_backup_dir,
+                )
+
     db = Database(db_path=db_path)
 
     if not force and db.get_meta("json_migrated_at") is not None:
+        existing_backup = db.get_meta("json_backup_dir")
+        sig_now = _db_file_sig(str(db_path))
+        if sig_now is not None:
+            _MIGRATED_DB_CACHE[resolved_db_key] = (sig_now, existing_backup)
         return MigrationReport(
             migrated=False,
             already_migrated=True,
             db_path=str(db_path),
-            backup_dir=db.get_meta("json_backup_dir"),
+            backup_dir=existing_backup,
         )
 
     warnings: List[str] = []
@@ -251,8 +276,12 @@ def migrate_json_to_sqlite(
 
     # 6. Mark migration complete (idempotent guard)
     db.set_meta("json_migrated_at", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-    if backup_dir is not None:
-        db.set_meta("json_backup_dir", str(backup_dir))
+    backup_dir_str = str(backup_dir) if backup_dir else None
+    if backup_dir_str is not None:
+        db.set_meta("json_backup_dir", backup_dir_str)
+    sig_done = _db_file_sig(str(db_path))
+    if sig_done is not None:
+        _MIGRATED_DB_CACHE[resolved_db_key] = (sig_done, backup_dir_str)
 
     return MigrationReport(
         migrated=True,
