@@ -25,6 +25,7 @@ from post_optimizer.service import (
     add_fact_payload,
     add_glossary_entry_payload,
     cascade_repurpose_payload,
+    extract_personal_pack_payload,
     generate_campaign_payload,
     generate_post_payload,
     get_fact_vault_payload,
@@ -288,6 +289,32 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "extract_personal_pack",
+        "description": "Extract a Personal Dialect Pack JSON from 3–10 past posts or transcripts and save it into data/register_packs/ (optionally binding it to a workspace).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pack_name": {"type": "string", "description": "Display name for the custom personal voice pack."},
+                "samples": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "List of 3–10 past posts written by the user.",
+                },
+                "samples_text": {
+                    "type": "string",
+                    "description": "Alternative raw text containing 3–10 posts separated by '---'.",
+                },
+                "pack_id": {"type": "string"},
+                "default_platform_id": {"type": "string", "enum": _PLATFORM_ENUM},
+                "use_ai": {"type": "boolean", "default": False},
+                "bind_workspace": {"type": "boolean", "default": False},
+                "workspace_id": {"type": "string", "default": DEFAULT_WORKSPACE_ID},
+            },
+            "required": ["pack_name"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -310,6 +337,7 @@ class PostOptimizerMCPServer:
             "list_register_packs": self._tool_list_register_packs,
             "get_glossary": self._tool_get_glossary,
             "add_glossary_entry": self._tool_add_glossary_entry,
+            "extract_personal_pack": self._tool_extract_personal_pack,
         }
         if tool_handlers:
             self._handlers.update(tool_handlers)
@@ -438,6 +466,21 @@ class PostOptimizerMCPServer:
             variants=args.get("variants") or [],
             kind=str(args.get("kind") or "prefer_arabic"),
             priority=int(args.get("priority") or 75),
+        )
+
+    @staticmethod
+    def _tool_extract_personal_pack(args: Dict[str, Any]) -> Any:
+        if not args.get("pack_name"):
+            raise ValueError("Missing required parameter 'pack_name'.")
+        return extract_personal_pack_payload(
+            pack_name=str(args["pack_name"]),
+            samples=args.get("samples"),
+            samples_text=args.get("samples_text"),
+            pack_id=args.get("pack_id"),
+            default_platform_id=args.get("default_platform_id"),
+            use_ai=bool(args.get("use_ai", False)),
+            bind_workspace=bool(args.get("bind_workspace", False)),
+            workspace_id=str(args.get("workspace_id") or DEFAULT_WORKSPACE_ID),
         )
 
     def _list_resources(self) -> List[Dict[str, Any]]:

@@ -5,7 +5,7 @@ Invoke via `post-optimizer <command>` or `python -m post_optimizer.cli <command>
 Commands:
 - workspaces list | create
 - facts list | add
-- packs list
+- packs list | extract | delete
 - glossary list | add
 - doctor
 - validate
@@ -41,8 +41,10 @@ from post_optimizer.service import (
     add_glossary_entry_payload,
     cascade_repurpose_payload,
     create_workspace_payload,
+    delete_custom_pack_payload,
     doctor_payload,
     export_all_payload,
+    extract_personal_pack_payload,
     generate_campaign_payload,
     generate_post_payload,
     get_fact_vault_payload,
@@ -145,12 +147,61 @@ def _cmd_packs(args: argparse.Namespace) -> int:
         else:
             print(f"Register Packs ({payload['count']}):")
             for pack in payload["register_packs"]:
+                custom_tag = " [custom]" if pack.get("is_custom") else ""
                 print(
-                    f"- {pack['id']} ({pack['name']}) | dialect={pack['dialect']} "
+                    f"- {pack['id']} ({pack['name']}){custom_tag} | dialect={pack['dialect']} "
                     f"| warmth={pack['warmth_level']} | seeds={pack['seed_corpus_count']} "
                     f"| glossary={pack['glossary_count']}"
                 )
         return 0
+
+    if args.packs_action == "extract":
+        raw_text: Optional[str] = args.text
+        if not args.file and not (raw_text and raw_text.strip()) and not sys.stdin.isatty():
+            raw_text = sys.stdin.read()
+        with contextlib.redirect_stdout(sys.stderr):
+            res = extract_personal_pack_payload(
+                pack_name=args.name,
+                samples_text=raw_text,
+                file_path=args.file,
+                pack_id=args.pack_id,
+                default_platform_id=args.platform,
+                use_ai=bool(args.ai),
+                bind_workspace=bool(args.bind_workspace),
+                workspace_id=args.workspace,
+                model=args.model,
+                adapter_key=args.adapter,
+            )
+        if args.json:
+            _print_json(res)
+        else:
+            pack = res["pack"]
+            print(
+                f"Extracted Personal Dialect Pack '{pack['name']}' (id={pack['id']}) "
+                f"from {res['samples_count']} sample(s) -> {res['saved_path']}"
+            )
+            print(
+                f"  dialect={res['detected_dialect']} | warmth={res['detected_warmth']} "
+                f"| seeds={len(pack['seed_corpus'])} | glossary={len(pack['glossary'])} "
+                f"| ai={'yes' if res['used_ai'] else 'no ($0 heuristic)'}"
+            )
+            if res.get("bound_workspace_id"):
+                print(f"  Bound as default pack for workspace '{res['bound_workspace_id']}'.")
+            for warn in res.get("warnings") or []:
+                print(f"  WARNING: {warn}", file=sys.stderr)
+        return 0
+
+    if args.packs_action == "delete":
+        res = delete_custom_pack_payload(args.pack_id)
+        if args.json:
+            _print_json(res)
+        else:
+            if res["deleted"]:
+                print(f"Deleted custom register pack '{res['id']}'.")
+            else:
+                print(f"Custom register pack '{res['id']}' not found (bundled packs cannot be deleted).")
+        return 0 if res["deleted"] else 1
+
     return 2
 
 
@@ -654,10 +705,32 @@ def build_parser() -> argparse.ArgumentParser:
     ws_p.set_defaults(func=_cmd_workspaces)
 
     # packs
-    pk_p = sub.add_parser("packs", help="Inspect available Register & Dialect Packs")
+    pk_p = sub.add_parser("packs", help="Inspect or extract Register & Dialect Packs")
     pk_sub = pk_p.add_subparsers(dest="packs_action", required=True)
     pk_list = pk_sub.add_parser("list", help="List available Register Packs")
     pk_list.add_argument("--json", action="store_true")
+    pk_ext = pk_sub.add_parser(
+        "extract",
+        help="Extract a Personal Dialect Pack from 3–10 past posts (separated by ---)",
+    )
+    pk_ext.add_argument("--name", required=True, help="Display name for your Personal Dialect Pack")
+    pk_ext.add_argument("--pack-id", default=None, help="Optional custom pack ID (slug)")
+    pk_ext.add_argument("--text", default=None, help="Past posts separated by ---")
+    pk_ext.add_argument("--file", default=None, help="Local .txt/.md file containing 3–10 past posts")
+    pk_ext.add_argument("--platform", default=None, choices=list(PLATFORM_PROFILES.keys()))
+    pk_ext.add_argument("--ai", action="store_true", help="Enrich extracted rules & glossary with LLM")
+    pk_ext.add_argument(
+        "--bind-workspace",
+        action="store_true",
+        help="Set the newly extracted pack as default for --workspace",
+    )
+    pk_ext.add_argument("--workspace", default=DEFAULT_WORKSPACE_ID)
+    pk_ext.add_argument("--model", default=None)
+    pk_ext.add_argument("--adapter", default=None)
+    pk_ext.add_argument("--json", action="store_true")
+    pk_del = pk_sub.add_parser("delete", help="Delete a custom Register Pack by ID")
+    pk_del.add_argument("pack_id", help="Custom Register Pack ID to delete")
+    pk_del.add_argument("--json", action="store_true")
     pk_p.set_defaults(func=_cmd_packs)
 
     # glossary

@@ -580,3 +580,17 @@ class DriftReport(BaseModel):
     warnings: List[str] = Field(default_factory=list)
     repair_hint: str = ""
     highlighted_spans: List[str] = Field(default_factory=list)
+
+
+class PersonalPackExtractionResult(BaseModel):
+    """Structured outcome of extracting a Personal Dialect Pack from 3–10 user sample posts."""
+
+    pack: RegisterPack
+    saved_path: str = ""
+    samples_count: int = 0
+    used_ai: bool = False
+    detected_dialect: str = ""
+    detected_warmth: str = ""
+    bound_workspace_id: str = ""
+    warnings: List[str] = Field(default_factory=list)
+    usage: TokenUsage = Field(default_factory=TokenUsage)

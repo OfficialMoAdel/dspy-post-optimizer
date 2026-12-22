@@ -5,17 +5,88 @@ preferred glossary, and drift rules completely from Python code so new dialects/
 (Gulf, Levantine, White Arabic, or custom user packs) can be added as plain JSON files.
 """
 
+import hashlib
 import json
 import logging
+import re
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
 from post_optimizer.constants import REGISTER_PACKS_DIR
 from post_optimizer.models import RegisterPack
+from post_optimizer.storage import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
 BUNDLED_REGISTER_PACKS_DIR = Path(__file__).resolve().parents[1] / "register_packs"
+_VALID_PACK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,59}$")
+
+
+def slugify_pack_id(name: str, prefix: str = "personal_") -> str:
+    """Build a safe, filesystem-clean Register Pack ID from English or Arabic names."""
+    raw = (name or "").strip()
+    slug = re.sub(r"[^a-z0-9]+", "_", raw.lower()).strip("_")
+    if slug:
+        candidate = f"{prefix}{slug}" if prefix and not slug.startswith(prefix) else slug
+        candidate = candidate[:60].strip("_-")
+        if _VALID_PACK_ID_RE.match(candidate):
+            return candidate
+    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
+    base_prefix = re.sub(r"[^a-z0-9_]+", "", (prefix or "personal_").lower()) or "personal_"
+    return f"{base_prefix}{digest}"
+
+
+def validate_pack_id(pack_id: str) -> str:
+    """Ensure a Register Pack ID is safe (no path traversal or invalid filename characters)."""
+    clean = (pack_id or "").strip().lower()
+    if not _VALID_PACK_ID_RE.match(clean):
+        raise ValueError(
+            f"Invalid register pack id '{pack_id}'. Use 2–60 lowercase letters, digits, '_' or '-'."
+        )
+    return clean
+
+
+def list_custom_register_pack_ids(custom_dir: Optional[str] = None) -> Set[str]:
+    """Return IDs of user-created / custom Register Packs stored in `custom_dir`."""
+    user_dir = Path(custom_dir) if custom_dir is not None else Path(REGISTER_PACKS_DIR)
+    ids: Set[str] = set()
+    for file_path in _iter_pack_files(user_dir):
+        try:
+            pack = load_register_pack_file(file_path)
+            ids.add(pack.id)
+        except Exception:
+            continue
+    return ids
+
+
+def save_custom_register_pack(
+    pack: RegisterPack,
+    custom_dir: Optional[str] = None,
+) -> Path:
+    """Atomically save a validated custom RegisterPack JSON into `data/register_packs/`."""
+    safe_id = validate_pack_id(pack.id)
+    normalized_pack = pack.model_copy(update={"id": safe_id})
+    user_dir = Path(custom_dir) if custom_dir is not None else Path(REGISTER_PACKS_DIR)
+    target = (user_dir / f"{safe_id}.json").resolve()
+    if user_dir.resolve() not in target.parents:
+        raise ValueError(f"Unsafe target path for register pack '{safe_id}'.")
+    atomic_write_json(str(target), normalized_pack.model_dump(mode="json"))
+    return target
+
+
+def delete_custom_register_pack(
+    pack_id: str,
+    custom_dir: Optional[str] = None,
+) -> bool:
+    """Delete a custom Register Pack JSON from `custom_dir` (never deletes bundled packs)."""
+    safe_id = validate_pack_id(pack_id)
+    user_dir = Path(custom_dir) if custom_dir is not None else Path(REGISTER_PACKS_DIR)
+    for ext in (".json", ".yaml", ".yml"):
+        candidate = (user_dir / f"{safe_id}{ext}").resolve()
+        if user_dir.resolve() in candidate.parents and candidate.is_file():
+            candidate.unlink()
+            return True
+    return False
 
 
 def load_register_pack_file(path: Path) -> RegisterPack:

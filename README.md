@@ -1,4 +1,4 @@
-# DSPy Social Content Optimizer (`dspy-post-optimizer` v0.12.0)
+# DSPy Social Content Optimizer (`dspy-post-optimizer` v0.13.0)
 
 محرك متكامل لتحسين وتوليد محتوى منصات التواصل الاجتماعي بالاعتماد على **DSPy 3.5** و**GEPA** و**SQLite (WAL)** و**محرك النبرة واللهجة البشرية (`Register & Dialect Engine`)** عبر **OpenRouter**، معمارياً مفصول بالكامل عن الواجهة (`Zero-Streamlit Core` وبدون `scikit-learn`) ويوفّر ثلاث طرق للاستخدام فوق نفس المحرك: **واجهة Content Studio (Streamlit)**، و**واجهة سطر أوامر (`CLI`)**، و**خادم `MCP` عبر `STDIO`** لبيئات التطوير و**Obsidian**.
 
@@ -14,8 +14,8 @@
 4. **استيراد محتوى بدون احتكاك (`Zero-Friction Content Ingest`):** لصق رابط (مقال ويب مع حماية SSRF / مستودع GitHub / رابط YouTube مع التفريغ النصي) أو رفع ملفات **Markdown / Obsidian** و**PDF** لاستخلاص الحقائق تلقائياً وإرسالها إلى الاستوديو أو الحملة أو `Fact Vault`.
 5. **مولّد الحملات الأسبوعية (`Multi-Angle Campaign Generator`):** تحويل ورقة منتج أو ملاحظة تقنية واحدة إلى **3–5 زوايا نشر أسبوعية متميزة** (*تعليمي، قصة عميل/إثبات، مقارنة، عرض مباشر، كواليس البناء*) مع تصدير جاهز لـ **Obsidian Markdown** و**JSON**.
 6. **توجيه ذكي وإعادة تدوير متوازي (`Smart Route` + `Cascade`):** اقتراح المنصة الأنسب لفكرتك ثم إعادة صياغة المنشور الفائز لبقية منصاتك بالتوازي مع الالتزام بقيود كل منصة و`Fact Vault`.
-7. **محرك النبرة واللهجة البشرية (`Register & Dialect Engine` — Phase 4 / `v12`):** حزم لهجات ونبرات قابلة للتبديل منفصلة تماماً عن الكود (`Register Packs` بصيغة JSON، وتأتي مدمجة بحزمتي `egyptian_tech_builder` للمؤسسين والمبرمجين و`egyptian_business_brand` للمتاجر والبراندات مع إمكانية إضافة حزم مخصصة في `data/register_packs/`)، تدعم استرجاع **`TF-IDF Cosine`** الخالص مع `Seed Corpus` لكسر البداية الباردة، وفروق نبرة تلقائية بين المنصات (`LinkedIn` أرزن مقابل `X` أسرع، و`Facebook` حواري مقابل `Instagram` بصري)، ومعجم تفضيلات **`Preferred Glossary`** بالأولوية لحماية المصطلحات التقنية بالإنجليزية (`Docker Compose`, `API`, `CI/CD`, `SQLite WAL`, `VPS`...) ومنع تغريب الكلمات العادية.
-8. **رادار الانزلاق الهجين (`Hybrid Anti-Bot & Formal-Drift Gate` — تكلفة `$0`) والمميّز البصري الموسّع:** بوابة حتمية من طبقتين داخل `PostValidator` تصطاد تراكيب البوتات وانزلاق الفصحى الجامدة وتكرار `الذي/التي` مع إشارة إحصائية مساندة (`Character 4-gram` بتمليس Lidstone $\gamma=0.1$ تُفعَّل فقط عند `>= 120` حرفاً عربياً لمنع الإنذارات الكاذبة على تغريدات X القصيرة) وتولّد توجيه إصلاح جراحي (`Drift Repair`)، مع تمييز بصري ملوّن داخل المعاينة لقوالب البوتات وكليشيهات AI وانزلاق الفصحى والمبالغات.
+7. **محرك النبرة واللهجة البشرية (`Register & Dialect Engine` — Phase 4 & 5 / `v12`–`v13`):** حزم لهجات ونبرات قابلة للتبديل منفصلة تماماً عن الكود (`Register Packs` بصيغة JSON، وتأتي مدمجة بـ **5 حزم رئيسية**: `egyptian_tech_builder`، `egyptian_business_brand`، `white_arabic_tech`، `gulf_tech_business`، و`levantine_creator` مع إمكانية إضافة أو استخراج حزم شخصية في `data/register_packs/`)، تدعم استرجاع **`TF-IDF Cosine`** الخالص مع `Seed Corpus` لكسر البداية الباردة، وفروق نبرة تلقائية بين المنصات، ومقياس الدفء التفاعلي (**`Warmth / Register Dial`** بـ 4 درجات)، ومعجم تفضيلات **`Preferred Glossary`** بالأولوية لحماية المصطلحات التقنية بالإنجليزية (`Docker Compose`, `API`, `CI/CD`, `SQLite WAL`, `VPS`...) ومنع تغريب الكلمات العادية.
+8. **رادار الانزلاق الهجين (`Hybrid Anti-Bot & Formal-Drift Gate` — تكلفة `$0`) واستخراج البصمة الشخصية (`Personal Dialect Pack`):** بوابة حتمية من طبقتين داخل `PostValidator` تصطاد تراكيب البوتات وانزلاق الفصحى الجامدة وتكرار `الذي/التي` لجميع العاميات (المصرية، الخليجية، والشامية) مع إشارة إحصائية مساندة (`Character 4-gram` بتمليس Lidstone $\gamma=0.1$ للمصرية عند `>= 120` حرفاً عربياً لمنع الإنذارات الكاذبة على تغريدات X القصيرة) وتولّد توجيه إصلاح جراحي (`Drift Repair`)، إلى جانب **مستخرج البصمة اللهجوية الشخصية (`pack_extractor.py`)** الذي يحوّل 3–10 بوستات سابقة إلى `Register Pack` مخصصة جاهزة فوراً بتكلفة `$0` (أو بإثراء اختياري بالذكاء الاصطناعي).
 
 ---
 
@@ -38,12 +38,13 @@
   * **Creator Mode (الافتراضي):** واجهة هادئة تفتح مباشرة على المحرر، المعاينة مع خط القطع البصري، النسخ السريع، التحرير المباشر (`Inline Edit & Save`)، وأزرار التوجيه الجراحي (`Steering Chips`) بما فيها تثبيت السطر الأول حرفياً (`Lock Hook`).
   * **DSPy Lab Mode:** تحكم كامل في النماذج (المولّد والمحكّم)، المحوّلات (`XMLAdapter`, `JSONAdapter`, `ChatAdapter`)، استراتيجية التحسين (`Pairwise` / `Hill-Climbing`)، استراتيجية الصوت (`Dynamic Few-Shot` / `GEPA` / `Hybrid`)، المعايير الموزونة، ومؤشرات التكلفة بالدولار.
 * **تخزين محلي موثوق (`SQLite WAL` — Schema `v3`):** ملف واحد `data/post_optimizer.db` (مع ترحيل تلقائي آمن متوافق للخلف ونسخ احتياطي لملفات JSON القديمة + زر تصدير JSON كامل) يضم 7 جداول علائقية: `workspaces` (شاملاً `default_register_pack`), `fact_vault`, `glossary_entries`, `platform_rubrics`, `runs`, `cascade_outputs`, `voice_profiles`.
-* **حزم النبرة واللهجة (`Register Packs`) + 4 لهجات عربية + 4 شخصيات كتابة:**
-  * **حزم مدمجة (`Register Packs`):** `egyptian_tech_builder` (عامية مصرية مثقفة للـ IT والمؤسسين تحفظ المصطلحات التقنية بالإنجليزية وتفرّق بين LinkedIn وX)، و`egyptian_business_brand` (عامية مصرية دافئة للمتاجر والبراندات على Facebook وInstagram)، مع دعم كامل لحزم JSON مخصصة في `data/register_packs/`.
+* **حزم النبرة واللهجة (`Register Packs`) + مقياس الدفء التفاعلي + 5 لهجات عربية + 4 شخصيات كتابة:**
+  * **5 حزم مدمجة (`Register Packs`):** `egyptian_tech_builder` (مصري تقني مثقف)، `egyptian_business_brand` (مصري تجاري دافئ)، `white_arabic_tech` (عربي أبيض مثقّف لجمهور مصر والخليج والشام معاً)، `gulf_tech_business` (خليجي مهني ودافئ)، و`levantine_creator` (شامي مثقّف ودافئ)، بالإضافة إلى **استخراج `Personal Dialect Pack` تلقائياً** من 3–10 بوستات سابقة وحفظها في `data/register_packs/`.
+  * **مقياس الدفء التفاعلي (`Warmth / Register Dial`):** 4 درجات واضحة في الشريط الجانبي والـ CLI (`--warmth`) وخادم MCP (`formal_calm` فصحى حديثة رايقة ← `white_arabic` عربي أبيض مثقّف ← `educated_egyptian` عامية شغل ومهنية ← `warm_brand` عامية قريبة ودافئة).
   * **معجم المصطلحات المفضّلة (`Preferred Glossary`):** دمج مستويين (افتراضيات الحزمة + تخصيصات الـ `Workspace`) مع مطابقة للتصريفات الإنجليزية والسوابق العربية (`وال/فال/بال/لل/و/ف/ب/ل`) وحقن **أعلى 5 مطابقات فقط شرطياً**.
-  * **اللهجات:** `professional_modern` (عربية مهنية سلسة)، `egyptian_colloquial` (عامية مصرية طبيعية)، `gulf_colloquial` (خليجية طبيعية)، و`formal_msa` (فصحى رسمية).
+  * **اللهجات (5):** `professional_modern` (عربية مهنية سلسة)، `egyptian_colloquial` (عامية مصرية طبيعية)، `gulf_colloquial` (خليجية طبيعية)، `levantine_colloquial` (شامية طبيعية)، و`formal_msa` (فصحى رسمية).
   * **الشخصيات:** `tech_practitioner`، `business_sales`، `educator_creator`، و`custom`.
-* **محرك منفصل بالكامل + واجهتا `CLI` و`MCP` وأدوات التشخيص:** طبقة خدمة نقية (`service.py`) خالية من `streamlit` و`scikit-learn` تخدم سطر الأوامر (شاملاً `post-optimizer doctor` وخيارَي `--debug-prompt` و`--show-examples` على `stderr`) وخادم `MCP` القياسي (11 أداة وموردان).
+* **محرك منفصل بالكامل + واجهتا `CLI` و`MCP` وأدوات التشخيص:** طبقة خدمة نقية (`service.py`) خالية من `streamlit` و`scikit-learn` تخدم سطر الأوامر (شاملاً `post-optimizer doctor` و`packs extract|delete` وخيارات `--warmth` و`--debug-prompt` و`--show-examples` على `stderr`) وخادم `MCP` القياسي (12 أداة و3 موارد قراءة).
 
 ---
 
@@ -54,17 +55,17 @@ dspy-post-optimizer/
 ├── .env                          # مفتاح OpenRouter (محلي وغير مرفوع لـ Git)
 ├── .env.example                  # قالب متغيرات البيئة
 ├── .gitignore
-├── PLAN.md                       # خطة التطوير (Phase 4 مكتملة + قائمة الأفكار المؤجلة)
-├── pyproject.toml                # إعدادات الحزمة (0.12.0)، نقاط دخول CLI/MCP، ruff و pytest
+├── PLAN.md                       # خطة التطوير (Phase 4 & 5 مكتملة + قائمة الأفكار المؤجلة)
+├── pyproject.toml                # إعدادات الحزمة (0.13.0)، نقاط دخول CLI/MCP، ruff و pytest
 ├── README.md
 ├── uv.lock
 │
 ├── src/
 │   └── post_optimizer/
-│       ├── __init__.py           # الإصدار الحالي (0.12.0)
-│       ├── constants.py          # الثوابت، الكليشيهات، وإعدادات المنصات والمسارات
-│       ├── models.py             # نماذج Pydantic (Workspaces, FactVault, RegisterPack, Glossary, DriftReport...)
-│       ├── platforms.py          # قواعد المنصات الـ 6، الشخصيات، واللهجات، والقواعد الشرطية
+│       ├── __init__.py           # الإصدار الحالي (0.13.0)
+│       ├── constants.py          # الثوابت، الكليشيهات، درجات الدفء، وإعدادات المنصات والمسارات
+│       ├── models.py             # نماذج Pydantic (Workspaces, FactVault, RegisterPack, WarmthPreset, DriftReport...)
+│       ├── platforms.py          # قواعد المنصات الـ 6، الشخصيات، الـ 5 لهجات، ومقياس الدفء التفاعلي
 │       ├── helpers.py            # RTL، حساب الأطوال، مميّز AI-Slop/Drift، وحقن Fact Vault
 │       ├── openrouter.py         # سحب قائمة النماذج وتسعير USD من OpenRouter
 │       ├── lm_factory.py         # مصنع نماذج DSPy معزول بدون تسريب dspy.settings
@@ -72,17 +73,21 @@ dspy-post-optimizer/
 │       ├── migrations.py         # ترحيل تلقائي آمن لمرة واحدة من JSON إلى SQLite
 │       ├── storage.py            # أدوات الكتابة الذرية والتوافق مع JSON
 │       ├── utils.py              # واجهة الوصول الموحدة للتخزين والـ Fact Vault والـ Glossary
-│       ├── service.py            # طبقة الخدمة المنفصلة (Headless) + doctor + debug_context
-│       ├── cli.py                # واجهة سطر الأوامر (`post-optimizer` مع `doctor` و`packs` و`glossary`)
-│       ├── mcp_server.py         # خادم MCP عبر STDIO (`post-optimizer-mcp` — 11 أداة)
-│       ├── register_packs/       # حزم النبرة واللهجة المدمجة (JSON منفصلة عن الكود)
+│       ├── service.py            # طبقة الخدمة المنفصلة (Headless) + doctor + debug_context + pack extraction
+│       ├── cli.py                # واجهة سطر الأوامر (`post-optimizer` مع `doctor` و`packs extract|delete` و`--warmth`)
+│       ├── mcp_server.py         # خادم MCP عبر STDIO (`post-optimizer-mcp` — 12 أداة)
+│       ├── register_packs/       # 5 حزم نبرة ولهجة مدمجة (JSON منفصلة عن الكود)
 │       │   ├── egyptian_tech_builder.json
-│       │   └── egyptian_business_brand.json
+│       │   ├── egyptian_business_brand.json
+│       │   ├── white_arabic_tech.json
+│       │   ├── gulf_tech_business.json
+│       │   └── levantine_creator.json
 │       ├── core/                 # محرك DSPy الخالص (صفر Streamlit وصفر scikit-learn)
 │       │   ├── validators.py     # PostValidator الحتمي + Drift Gate + منع banned_phrases
-│       │   ├── register_packs.py # محمّل Register Packs وفروق نبرة المنصات
+│       │   ├── register_packs.py # محمّل وحافظ Register Packs وفروق نبرة المنصات
+│       │   ├── pack_extractor.py # مستخرج Personal Dialect Pack الهجين ($0 أو AI) من 3–10 بوستات
 │       │   ├── glossary.py       # محرّك مطابقة Preferred Glossary بالأولوية وحماية Code-Switching
-│       │   ├── drift_gate.py     # رادار الانزلاق الهجين ($0: Anti-Bot + Formal-Drift + Char 4-gram)
+│       │   ├── drift_gate.py     # رادار الانزلاق الهجين ($0 للعاميات المصرية/الخليجية/الشامية + Char 4-gram)
 │       │   ├── single_generator.py
 │       │   ├── evaluator.py
 │       │   ├── angles.py         # Parallel 3-Angle + Pairwise Tournament Judge
@@ -97,19 +102,19 @@ dspy-post-optimizer/
 │       │   ├── campaign.py       # مولّد الحملات الأسبوعية (3–5 زوايا) + تصدير MD/JSON
 │       │   └── dspy_modules.py   # واجهة تجميعية متوافقة للوحدات الأساسية
 │       └── ui/                   # طبقة واجهة Streamlit
-│           ├── app.py            # نقطة تشغيل Content Studio الرئيسية (مع اختيار Register Pack)
+│           ├── app.py            # نقطة تشغيل Content Studio (مع Register Pack وWarmth Dial)
 │           ├── cache.py          # تخزين مؤقت لـ OpenRouter والملفات والنماذج
-│           ├── ui_components.py  # المعاينة، مميّز Drift، Fact Vault + Glossary، Ingest، والحملات
+│           ├── ui_components.py  # المعاينة، مميّز Drift، Personal Pack Extractor، Fact Vault + Glossary
 │           ├── session_state_manager.py
 │           └── optimization_manager.py
 │
 ├── data/                         # البيانات المحلية (مُستثناة من Git)
 │   ├── post_optimizer.db         # قاعدة بيانات SQLite (WAL — Schema v3)
-│   ├── register_packs/           # حزم Register Packs مخصصة اختيارية للمستخدم (JSON)
+│   ├── register_packs/           # حزم Personal Dialect Packs المخصصة للمستخدم (JSON)
 │   ├── backups/                  # نسخ احتياطية قبل الترحيل
 │   └── compiled_profiles/        # ملفات صوت GEPA المعزولة لكل Workspace/Platform
 │
-└── tests/                        # 167 اختباراً آلياً بدون إنترنت (Offline)
+└── tests/                        # 177 اختباراً آلياً بدون إنترنت (Offline)
     ├── test_structure.py
     ├── test_phase0_core.py
     ├── test_phase0_ui_and_storage.py
@@ -120,7 +125,9 @@ dspy-post-optimizer/
     ├── test_phase3_ingest.py
     ├── test_phase3_campaign.py
     ├── test_phase3_cli_mcp.py
-    └── test_phase4_register_engine.py
+    ├── test_phase4_register_engine.py
+    ├── test_phase5_packs_dial.py
+    └── test_phase5_personal_pack.py
 ```
 
 ---
@@ -169,8 +176,10 @@ uv run post-optimizer --help
 uv run post-optimizer doctor --no-network
 uv run post-optimizer doctor --live --json
 
-# استعراض حزم النبرة واللهجة المتاحة (Register Packs)
+# استعراض حزم النبرة واللهجة المتاحة (5 حزم مدمجة + الحزم الشخصية) واستخراج/حذف حزمة شخصية
 uv run post-optimizer packs list
+uv run post-optimizer packs extract --name "My Founder Voice" --file ./my_past_posts.md --platform linkedin_post --bind-workspace
+uv run post-optimizer packs delete personal_my_founder_voice
 
 # إنشاء مساحة عمل جديدة مرتبطة بـ Register Pack وعرض مساحات العمل
 uv run post-optimizer workspaces create "IT Builder Studio" --platforms linkedin_post,x_single --persona tech_practitioner --dialect egyptian_colloquial --pack egyptian_tech_builder
@@ -191,14 +200,14 @@ uv run post-optimizer validate --platform linkedin_post --pack egyptian_tech_bui
 uv run post-optimizer ingest --file ./note.md --save-vault
 uv run post-optimizer ingest --url "https://example.com/article" --save-vault --json
 
-# توليد منشور محسّن مع Register Pack وطباعة أمثلة TF-IDF والـ Prompt النهائي على stderr
-uv run post-optimizer generate --platform linkedin_post --pack egyptian_tech_builder --text "نقلنا البنية إلى VPS واحد مع Docker Compose ووفرنا 75%." --debug-prompt --show-examples
+# توليد منشور محسّن مع Register Pack + Warmth Dial وطباعة أمثلة TF-IDF والـ Prompt النهائي على stderr
+uv run post-optimizer generate --platform linkedin_post --pack egyptian_tech_builder --warmth white_arabic --text "نقلنا البنية إلى VPS واحد مع Docker Compose ووفرنا 75%." --debug-prompt --show-examples
 
 # توليد حملة أسبوعية من 5 زوايا وتصديرها إلى ملف Markdown جاهز لـ Obsidian
-uv run post-optimizer campaign --file ./product_sheet.md --platform linkedin_post --pack egyptian_tech_builder --out ./weekly.md --debug-prompt
+uv run post-optimizer campaign --file ./product_sheet.md --platform linkedin_post --pack gulf_tech_business --warmth educated_egyptian --out ./weekly.md --debug-prompt
 
 # إعادة تدوير منشور معتمد لبقية المنصات بالتوازي مع تكييف النبرة تلقائياً لكل منصة
-uv run post-optimizer cascade --source-platform linkedin_post --targets x_single,facebook_post --pack egyptian_tech_builder --text "نص المنشور المعتمد هنا" --debug-prompt
+uv run post-optimizer cascade --source-platform linkedin_post --targets x_single,facebook_post --pack levantine_creator --warmth warm_brand --text "نص المنشور المعتمد هنا" --debug-prompt
 
 # تصدير قاعدة بيانات SQLite بالكامل كملف JSON
 uv run post-optimizer export --out ./post_optimizer_backup.json
@@ -227,18 +236,19 @@ uv run post-optimizer export --out ./post_optimizer_backup.json
 
 *(يمكن أيضاً تشغيل الخادم مباشرةً بالأمر `uv run post-optimizer-mcp` أو `uv run post-optimizer mcp` أو `uv run python -m post_optimizer.mcp_server`.)*
 
-**الأدوات الـ 11 المكشوفة عبر MCP (`tools/list`):**
+**الأدوات الـ 12 المكشوفة عبر MCP (`tools/list`):**
 * `list_workspaces` — استعراض جميع مساحات العمل المعزولة.
-* `list_register_packs` — استعراض حزم النبرة واللهجة المتاحة (`Register Packs`).
+* `list_register_packs` — استعراض حزم النبرة واللهجة المتاحة (`Register Packs` المدمجة والشخصية).
+* `extract_personal_pack` — استخراج وحفظ `Personal Dialect Pack` من 3–10 بوستات سابقة (بتكلفة `$0` أو بإثراء AI اختياري) مع ربطها اختيارياً بمساحة العمل.
 * `get_fact_vault` — قراءة الحقائق الموثّقة والكلمات الممنوعة لمساحة عمل.
 * `add_fact` — إضافة حقيقة موثّقة أو كلمات ممنوعة إلى `Fact Vault`.
 * `get_glossary` — استعراض معجم المصطلحات المدمج (`Register Pack` + `Workspace`) أو اختبار أعلى 5 مطابقات لنص محدد.
 * `add_glossary_entry` — إضافة قاعدة مصطلح مفضّل (`keep_english` / `prefer_arabic` / `brand_term`) بأولوية ومتغيرات.
 * `validate_post` — فحص حتمي لقيود المنصة والروابط و`banned_phrases` ورادار الانزلاق الهجين (`drift_report` عبر `register_pack_id`) و`AI-Slop` بتكلفة `$0`.
 * `ingest_content` — استيراد رابط (مقال/GitHub/YouTube) أو ملف محلي (`.md`/`.txt`/`.pdf`) أو نص Obsidian مباشر واستخلاص الحقائق.
-* `generate_post` — توليد وتحسين منشور متوافق مع المنصة وحقائق مساحة العمل والـ `Register Pack` وصوتها.
-* `generate_campaign` — توليد حملة أسبوعية من 3–5 زوايا متميزة مع مخرج Markdown/JSON ودعم `register_pack_id`.
-* `cascade_repurpose` — إعادة تدوير منشور معتمد لبقية المنصات بالتوازي مع تكييف نبرة المنصة.
+* `generate_post` — توليد وتحسين منشور متوافق مع المنصة وحقائق مساحة العمل والـ `Register Pack` و`warmth_level` وصوتها.
+* `generate_campaign` — توليد حملة أسبوعية من 3–5 زوايا متميزة مع مخرج Markdown/JSON ودعم `register_pack_id` و`warmth_level`.
+* `cascade_repurpose` — إعادة تدوير منشور معتمد لبقية المنصات بالتوازي مع تكييف نبرة المنصة و`warmth_level`.
 
 **موارد القراءة المكشوفة عبر MCP (`resources/list`):**
 * `post-optimizer://workspaces`
@@ -250,7 +260,7 @@ uv run post-optimizer export --out ./post_optimizer_backup.json
 uv run ruff check .
 uv run pytest -v
 ```
-تضم الحزمة حالياً **167 اختباراً آلياً** تعمل بالكامل بدون اتصال إنترنت (`Offline`) وتغطي المحرك، التخزين (`SQLite v3`)، حزم `Register Packs`، `TF-IDF Cosine`، `Preferred Glossary`، رادار الانزلاق الهجين (`Drift Gate`)، SSRF، الحملات، الواجهة (`AppTest`)، الـ CLI (`doctor` و`--debug-prompt`)، خادم MCP، وتقييم المقارنة المزدوج (`Dual-Domain A/B Benchmark`).
+تضم الحزمة حالياً **177 اختباراً آلياً** تعمل بالكامل بدون اتصال إنترنت (`Offline`) وتغطي المحرك، التخزين (`SQLite v3`)، الـ 5 حزم المدمجة (`Register Packs`)، استخراج البصمة الشخصية (`Personal Dialect Pack`)، مقياس الدفء (`Warmth Dial`)، `TF-IDF Cosine`، `Preferred Glossary`، رادار الانزلاق الهجين (`Drift Gate`)، SSRF، الحملات، الواجهة (`AppTest`)، الـ CLI (`doctor` و`packs extract|delete` و`--warmth` و`--debug-prompt`)، خادم MCP، وتقييم المقارنة المزدوج (`Dual-Domain A/B Benchmark`).
 
 ---
 
@@ -258,5 +268,6 @@ uv run pytest -v
 
 راجع ملف [`PLAN.md`](./PLAN.md) لمتابعة التفاصيل وقائمة الأفكار المؤجلة (`Deferred / Draft Backlog`):
 * **Phase 0 – Phase 3 (`v8` – `v11`):** مكتملة `[x]` — المحرك المنفصل، `Pairwise 3-Angle`، `Creator Mode`، `SQLite WAL`، `Workspaces`، `Fact Vault`، `Voice Learning + GEPA`، `Content Ingest`، `Weekly Campaigns`، `CLI`، و`MCP Server`.
-* **Phase 4 (`v12`):** مكتملة `[x]` — محرك النبرة واللهجة البشرية (`Register & Dialect Engine`): `Pluggable Register Packs` (`egyptian_tech_builder` + `egyptian_business_brand`)، استرجاع `TF-IDF Cosine` الخالص مع `Seed Corpus`، `Preferred Glossary` وحماية `Code-Switching`، رادار الانزلاق الهجين (`Hybrid Drift Gate` بتكلفة `$0`)، أدوات التشخيص (`doctor` و`--debug-prompt` / `--show-examples`)، و167 اختباراً ناجحاً.
-* **المؤجل (`Deferred / Draft`):** استخراج البصمة اللهجوية الشخصية، حزم إضافية (`white_arabic_tech`، خليجي، شامي)، مقياس الدفء التفاعلي، المترجم الثقافي داخل `Ingest`، وبوابة قرار التوزيع (`SaaS Decision Gate` بعد الاختبار مع 20 مستخدماً فعلياً).
+* **Phase 4 (`v12`):** مكتملة `[x]` — محرك النبرة واللهجة البشرية (`Register & Dialect Engine`): `Pluggable Register Packs`، استرجاع `TF-IDF Cosine` الخالص مع `Seed Corpus`، `Preferred Glossary` وحماية `Code-Switching`، رادار الانزلاق الهجين (`Hybrid Drift Gate` بتكلفة `$0`)، وأدوات التشخيص (`doctor` و`--debug-prompt` / `--show-examples`).
+* **Phase 5 (`v13`):** مكتملة `[x]` — توسيع الحزم المدمجة إلى 5 حزم (`white_arabic_tech`، `gulf_tech_business`، `levantine_creator` + اللهجة الشامية وتعميم Drift Gate للعاميات)، مقياس الدفء التفاعلي (`Warmth / Register Dial` بـ 4 درجات)، ومستخرج البصمة الشخصية (`Personal Dialect Pack` من 3–10 بوستات سابقة) مع **177 اختباراً ناجحاً**.
+* **المؤجل (`Deferred / Draft`):** المترجم الثقافي الصامت داخل `Ingest` (`Think Global, Speak Local`)، تدريب موسّع لـ `4-gram` (عند الحاجة الميدانية فقط)، وبوابة قرار التوزيع (`SaaS Decision Gate` بعد الاختبار مع 20 مستخدماً فعلياً).

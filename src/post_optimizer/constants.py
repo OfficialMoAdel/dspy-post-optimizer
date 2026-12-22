@@ -226,7 +226,7 @@ COLOR_FAILURE = "#DC2626"
 COLOR_NEUTRAL = "var(--text-color)"
 
 # UI Configuration
-PAGE_TITLE = "Content Studio — DSPy Social Optimizer v12"
+PAGE_TITLE = "Content Studio — DSPy Social Optimizer v13"
 PAGE_LAYOUT = "wide"
 HISTORY_RECENT_INDICATOR = "🕐 "
 HISTORY_RECENT_COUNT = 3

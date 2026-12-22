@@ -117,6 +117,7 @@ from post_optimizer.ui.ui_components import (
     render_inspector_panels,
     render_judge_critique_tab,
     render_main_header,
+    render_personal_pack_extractor_panel,
     render_preview_workspace,
     render_route_recommendation,
     render_run_outcome_bar,
@@ -285,6 +286,7 @@ def _switch_active_workspace(target_ws: Workspace) -> None:
         fact_vault_entries=facts,
         glossary_entries=glossary_items,
     )
+    st.session_state["_pending_register_pack_id"] = st.session_state.register_pack_id
     _persist_current_settings(
         active_workspace_id=target_ws.id,
         active_platforms=st.session_state.active_platforms,
@@ -459,6 +461,19 @@ def render_sidebar_configuration() -> tuple:
             for p in available_packs:
                 pack_map[p.id] = p.name
             pack_ids = list(pack_map.keys())
+            pending_pack = st.session_state.pop("_pending_register_pack_id", None)
+            if pending_pack is not None:
+                safe_pending = pending_pack if pending_pack in pack_ids else ""
+                st.session_state.register_pack_id = safe_pending
+                st.session_state.register_pack_select = safe_pending
+                new_register_pack_id = safe_pending
+            elif (
+                "register_pack_select" in st.session_state
+                and st.session_state["register_pack_select"] not in pack_ids
+            ):
+                st.session_state.register_pack_select = ""
+                st.session_state.register_pack_id = ""
+                new_register_pack_id = ""
             new_register_pack_id = st.selectbox(
                 "Arabic Register Pack",
                 options=pack_ids,
@@ -903,6 +918,36 @@ def main() -> None:
         )
 
     with tab_gepa:
+        newly_bound_pack_id = render_personal_pack_extractor_panel(
+            workspace=active_workspace,
+            gen_model=gen_model,
+            adapter_key=adapter_key,
+            active_platform_id=active_platform.id,
+        )
+        if newly_bound_pack_id:
+            st.session_state.register_pack_id = newly_bound_pack_id
+            st.session_state["_pending_register_pack_id"] = newly_bound_pack_id
+            bound_pack_obj = get_register_pack(newly_bound_pack_id)
+            next_dialect = (
+                bound_pack_obj.dialect
+                if bound_pack_obj and bound_pack_obj.dialect in ARABIC_DIALECT_PRESETS
+                else arabic_dialect
+            )
+            st.session_state.arabic_dialect = next_dialect
+            upsert_workspace(
+                active_workspace.model_copy(
+                    update={
+                        "default_register_pack": newly_bound_pack_id,
+                        "default_dialect": next_dialect,
+                    }
+                )
+            )
+            _persist_current_settings(
+                register_pack_id=newly_bound_pack_id,
+                arabic_dialect=next_dialect,
+            )
+            st.rerun()
+
         render_gepa_trainer_tab(
             available_models=available_models,
             gen_model=gen_model,

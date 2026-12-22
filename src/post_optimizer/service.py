@@ -65,8 +65,14 @@ from post_optimizer.core.ingest import (
     ingest_uploaded_file,
     ingest_url,
 )
+from post_optimizer.core.pack_extractor import (
+    PersonalDialectExtractorModule,
+    extract_and_save_personal_pack,
+)
 from post_optimizer.core.register_packs import (
+    delete_custom_register_pack,
     get_register_pack,
+    list_custom_register_pack_ids,
     list_register_packs,
 )
 from post_optimizer.core.single_generator import TweetGeneratorModule
@@ -214,8 +220,9 @@ def _resolve_runtime_defaults(
     }
 
 
-def list_register_packs_payload() -> Dict[str, Any]:
-    packs = list_register_packs()
+def list_register_packs_payload(custom_dir: Optional[str] = None) -> Dict[str, Any]:
+    packs = list_register_packs(custom_dir=custom_dir)
+    custom_ids = list_custom_register_pack_ids(custom_dir=custom_dir)
     return {
         "count": len(packs),
         "register_packs": [
@@ -226,6 +233,7 @@ def list_register_packs_payload() -> Dict[str, Any]:
                 "domain": p.domain,
                 "warmth_level": p.warmth_level,
                 "description": p.description,
+                "is_custom": p.id in custom_ids,
                 "seed_corpus_count": len(p.seed_corpus),
                 "glossary_count": len(p.glossary),
                 "platforms_with_shift": sorted(p.platform_register_shifts.keys()),
@@ -233,6 +241,81 @@ def list_register_packs_payload() -> Dict[str, Any]:
             for p in packs
         ],
     }
+
+
+def extract_personal_pack_payload(
+    pack_name: str,
+    samples_text: Optional[str] = None,
+    samples: Optional[Sequence[str]] = None,
+    file_path: Optional[str] = None,
+    pack_id: Optional[str] = None,
+    default_platform_id: Optional[str] = None,
+    use_ai: bool = False,
+    bind_workspace: bool = False,
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+    model: Optional[str] = None,
+    adapter_key: Optional[str] = None,
+    lm: Optional[dspy.LM] = None,
+    custom_dir: Optional[str] = None,
+    extractor_module: Optional[PersonalDialectExtractorModule] = None,
+) -> Dict[str, Any]:
+    """Extract a Personal Dialect Pack from 3–10 user sample posts and save it to `data/register_packs/`."""
+    ws = _resolve_workspace(workspace_id)
+    source_input: Any
+    if samples:
+        source_input = list(samples)
+    elif file_path and file_path.strip():
+        p = Path(file_path.strip()).expanduser()
+        if not p.is_file():
+            raise FileNotFoundError(f"Sample file not found: {p}")
+        source_input = p.read_text(encoding="utf-8")
+    elif samples_text and samples_text.strip():
+        source_input = samples_text
+    else:
+        raise ValueError("Provide samples, samples_text, or file_path with 3+ past posts.")
+
+    active_lm = lm
+    active_adapter = None
+    if use_ai:
+        cfg = _resolve_runtime_defaults(ws, model=model, adapter_key=adapter_key)
+        active_lm = active_lm or create_isolated_lm(cfg["model"], use_cache=cfg["use_cache"])
+        active_adapter = get_dspy_adapter(cfg["adapter_key"])
+
+    result = extract_and_save_personal_pack(
+        pack_name=pack_name,
+        samples_or_raw_text=source_input,
+        pack_id=pack_id,
+        default_platform_id=default_platform_id,
+        use_ai=use_ai,
+        lm=active_lm,
+        adapter=active_adapter,
+        custom_dir=custom_dir,
+        extractor_module=extractor_module,
+    )
+
+    bound_ws_id = ""
+    if bind_workspace:
+        upsert_workspace(
+            ws.model_copy(
+                update={
+                    "default_register_pack": result.pack.id,
+                    "default_dialect": result.pack.dialect,
+                }
+            )
+        )
+        bound_ws_id = ws.id
+
+    payload = result.model_copy(update={"bound_workspace_id": bound_ws_id}).model_dump()
+    return payload
+
+
+def delete_custom_pack_payload(
+    pack_id: str,
+    custom_dir: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Delete a user-created custom Register Pack JSON (bundled packs remain untouched)."""
+    deleted = delete_custom_register_pack(pack_id, custom_dir=custom_dir)
+    return {"id": pack_id, "deleted": deleted}
 
 
 def get_glossary_payload(
