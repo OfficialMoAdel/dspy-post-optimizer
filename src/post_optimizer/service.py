@@ -26,10 +26,12 @@ from post_optimizer.constants import (
     DEFAULT_PLATFORM_ID,
     DEFAULT_REGISTER_PACK_ID,
     DEFAULT_VOICE_STRATEGY,
+    DEFAULT_WARMTH_LEVEL,
     DEFAULT_WORKSPACE_ID,
     ENV_FILE,
     GLOSSARY_KINDS,
     OPENROUTER_API_BASE,
+    WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.core.angles import (
     PairwiseJudgeModule,
@@ -142,6 +144,7 @@ def _resolve_runtime_defaults(
     language: Optional[str] = None,
     arabic_dialect: Optional[str] = None,
     register_pack_id: Optional[str] = None,
+    warmth_level: Optional[str] = None,
     voice_strategy: Optional[str] = None,
     model: Optional[str] = None,
     evaluator_model: Optional[str] = None,
@@ -171,6 +174,19 @@ def _resolve_runtime_defaults(
     if resolved_pack_id and register_pack is None and explicit_pack:
         raise ValueError(f"Register pack '{resolved_pack_id}' not found.")
 
+    explicit_warmth = (warmth_level or "").strip() if warmth_level is not None else ""
+    if explicit_warmth.lower() in ("none", "off", "auto"):
+        resolved_warmth = ""
+    elif explicit_warmth:
+        if explicit_warmth not in WARMTH_LEVEL_ORDER:
+            raise ValueError(
+                f"Invalid warmth_level '{explicit_warmth}'. Choose one of: {', '.join(WARMTH_LEVEL_ORDER)}."
+            )
+        resolved_warmth = explicit_warmth
+    else:
+        saved_warmth = str(settings.get("warmth_level") or DEFAULT_WARMTH_LEVEL).strip()
+        resolved_warmth = saved_warmth if saved_warmth in WARMTH_LEVEL_ORDER else ""
+
     return {
         "platform": get_platform_profile(pid),
         "persona": get_persona_preset(
@@ -184,6 +200,7 @@ def _resolve_runtime_defaults(
         or str(settings.get("arabic_dialect") or DEFAULT_ARABIC_DIALECT),
         "register_pack_id": register_pack.id if register_pack else "",
         "register_pack": register_pack,
+        "warmth_level": resolved_warmth,
         "voice_strategy": (voice_strategy or "").strip()
         or str(settings.get("voice_strategy") or DEFAULT_VOICE_STRATEGY),
         "model": (model or "").strip() or str(settings.get("selected_model")),
@@ -379,6 +396,7 @@ def _build_debug_context(
     style_examples: Sequence[str],
     fact_vault_text: str,
     platform_context: str,
+    warmth_level: str = "",
     platform_contexts_by_target: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Assemble transparent prompt-debug telemetry (for CLI --debug-prompt / --show-examples)."""
@@ -392,6 +410,7 @@ def _build_debug_context(
     payload: Dict[str, Any] = {
         "register_pack_id": register_pack.id if register_pack else "",
         "register_pack_name": register_pack.name if register_pack else "",
+        "warmth_level": warmth_level or (register_pack.warmth_level if register_pack else ""),
         "platform_shift": (
             get_platform_register_shift(register_pack, platform_id)
             if register_pack
@@ -736,6 +755,7 @@ def generate_post_payload(
     language: Optional[str] = None,
     arabic_dialect: Optional[str] = None,
     register_pack_id: Optional[str] = None,
+    warmth_level: Optional[str] = None,
     strategy: str = "pairwise",
     voice_strategy: Optional[str] = None,
     polish_draft: bool = False,
@@ -765,6 +785,7 @@ def generate_post_payload(
         language=language,
         arabic_dialect=arabic_dialect,
         register_pack_id=register_pack_id,
+        warmth_level=warmth_level,
         voice_strategy=voice_strategy,
         model=model,
         evaluator_model=evaluator_model,
@@ -785,6 +806,7 @@ def generate_post_payload(
         register_pack=active_pack,
         input_text=idea,
         workspace_glossary=ws_glossary,
+        warmth_level=cfg["warmth_level"],
     )
     rubrics = load_all_platform_categories(workspace_id=ws.id)
     categories = rubrics.get(prof.id, prof.default_categories)
@@ -977,6 +999,7 @@ def generate_post_payload(
         "workspace_id": ws.id,
         "platform_id": prof.id,
         "register_pack_id": cfg["register_pack_id"],
+        "warmth_level": cfg["warmth_level"] or (active_pack.warmth_level if active_pack else ""),
         "kind": prof.kind,
         "best_content": best_content,
         "best_score": best_score,
@@ -999,6 +1022,7 @@ def generate_post_payload(
             style_examples=merged_style,
             fact_vault_text=fact_vault_text,
             platform_context=platform_ctx,
+            warmth_level=cfg["warmth_level"],
         )
     return payload
 
@@ -1012,6 +1036,7 @@ def generate_campaign_payload(
     language: Optional[str] = None,
     arabic_dialect: Optional[str] = None,
     register_pack_id: Optional[str] = None,
+    warmth_level: Optional[str] = None,
     voice_strategy: Optional[str] = None,
     target_parts: int = 5,
     model: Optional[str] = None,
@@ -1033,6 +1058,7 @@ def generate_campaign_payload(
         language=language,
         arabic_dialect=arabic_dialect,
         register_pack_id=register_pack_id,
+        warmth_level=warmth_level,
         voice_strategy=voice_strategy,
         model=model,
         adapter_key=adapter_key,
@@ -1073,11 +1099,13 @@ def generate_campaign_payload(
             target_parts=target_parts,
             register_pack=active_pack,
             workspace_glossary=ws_glossary,
+            warmth_level=cfg["warmth_level"],
         )
 
     payload = plan.model_dump()
     payload["workspace_id"] = ws.id
     payload["register_pack_id"] = cfg["register_pack_id"]
+    payload["warmth_level"] = cfg["warmth_level"] or (active_pack.warmth_level if active_pack else "")
     payload["markdown"] = export_campaign_markdown(plan)
     if include_debug:
         camp_ctx = build_platform_context_note(
@@ -1089,6 +1117,7 @@ def generate_campaign_payload(
             register_pack=active_pack,
             input_text=brief,
             workspace_glossary=ws_glossary,
+            warmth_level=cfg["warmth_level"],
         )
         payload["debug_context"] = _build_debug_context(
             platform_id=prof.id,
@@ -1098,6 +1127,7 @@ def generate_campaign_payload(
             style_examples=merged_style,
             fact_vault_text=fact_vault_text,
             platform_context=camp_ctx,
+            warmth_level=cfg["warmth_level"],
         )
     return payload
 
@@ -1112,6 +1142,7 @@ def cascade_repurpose_payload(
     language: Optional[str] = None,
     arabic_dialect: Optional[str] = None,
     register_pack_id: Optional[str] = None,
+    warmth_level: Optional[str] = None,
     target_parts: int = 5,
     model: Optional[str] = None,
     adapter_key: Optional[str] = None,
@@ -1128,6 +1159,7 @@ def cascade_repurpose_payload(
         language=language,
         arabic_dialect=arabic_dialect,
         register_pack_id=register_pack_id,
+        warmth_level=warmth_level,
         model=model,
         adapter_key=adapter_key,
     )
@@ -1169,6 +1201,7 @@ def cascade_repurpose_payload(
             banned_phrases=banned_phrases,
             register_pack=active_pack,
             workspace_glossary=ws_glossary,
+            warmth_level=cfg["warmth_level"],
         )
     usage = collect_lm_history_usage(snap, gen_lm, fallback_usage=mod.last_usage)
 
@@ -1176,6 +1209,7 @@ def cascade_repurpose_payload(
         "workspace_id": ws.id,
         "source_platform_id": src_prof.id,
         "register_pack_id": cfg["register_pack_id"],
+        "warmth_level": cfg["warmth_level"] or (active_pack.warmth_level if active_pack else ""),
         "drafts": [d.model_dump() for d in drafts],
         "usage": usage.model_dump(),
     }
@@ -1196,6 +1230,7 @@ def cascade_repurpose_payload(
                 register_pack=active_pack,
                 input_text=query_ctx,
                 workspace_glossary=ws_glossary,
+                warmth_level=cfg["warmth_level"],
             )
             for pid in targets
         }
@@ -1209,6 +1244,7 @@ def cascade_repurpose_payload(
             platform_context="\n\n".join(
                 f"--- {pid} ---\n{txt}" for pid, txt in per_target_ctx.items()
             ),
+            warmth_level=cfg["warmth_level"],
             platform_contexts_by_target=per_target_ctx,
         )
     return result_payload

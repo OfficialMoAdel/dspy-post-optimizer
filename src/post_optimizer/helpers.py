@@ -28,6 +28,7 @@ from post_optimizer.constants import (
     DEFAULT_STUDIO_MODE,
     DEFAULT_USE_COMPILED_VOICE,
     DEFAULT_VOICE_STRATEGY,
+    DEFAULT_WARMTH_LEVEL,
     DEFAULT_WORKSPACE_ID,
     MAX_SCORE,
     THREAD_NUMBERING_RESERVE,
@@ -799,6 +800,7 @@ def build_settings_dict(
     active_workspace_id: str = DEFAULT_WORKSPACE_ID,
     voice_strategy: str = DEFAULT_VOICE_STRATEGY,
     register_pack_id: str = DEFAULT_REGISTER_PACK_ID,
+    warmth_level: str = DEFAULT_WARMTH_LEVEL,
 ) -> Dict[str, Any]:
     return {
         "selected_model": selected_model,
@@ -821,6 +823,7 @@ def build_settings_dict(
         "active_workspace_id": active_workspace_id,
         "voice_strategy": voice_strategy,
         "register_pack_id": register_pack_id,
+        "warmth_level": warmth_level,
     }
 
 

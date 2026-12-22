@@ -1,0 +1,204 @@
+{
+  "id": "gulf_tech_business",
+  "name": "🇸🇦 Gulf Tech & Business (خليجي مهني ودافئ)",
+  "dialect": "gulf_colloquial",
+  "domain": "tech_business",
+  "warmth_level": "educated_egyptian",
+  "description": "Natural, polite Gulf Arabic for GCC founders, tech builders, and local businesses — crisp, direct, and grounded without forced slang or stiff bureaucratic MSA.",
+  "style_rules": [
+    "اكتب بـ 'لهجة خليجية طبيعية ومهذبة' (مثل سوالف روّاد الأعمال والمهندسين في السعودية والإمارات والكويت): سلسة، مباشرة، وقريبة من القارئ.",
+    "استخدم أدوات الربط الخليجية الطبيعية بخفة واتزان (اللي، عشان، مو/ما، الحين، ترى، زين، كثير) دون مبالغة أو تصنّع.",
+    "تجنّب الانزلاق المفاجئ لأدوات الفصحى الجامدة (من أجل، علاوة على ذلك، حيث أن، سوف نقوم بـ، يُعدّ بمثابة) وتراكيب البوتات المعلّبة.",
+    "احفظ وقار الرسالة المهنية: التفاصيل والأرقام الواضحة أهم من الكلام الحماسي المبالغ فيه."
+  ],
+  "platform_register_shifts": {
+    "linkedin_post": "LinkedIn Register: خليجي مهني رايق ومتزن — فقرات قصيرة مرتبة، تجربة واضحة وأرقام محددة، وخلاصة عملية في النهاية.",
+    "x_single": "X Single Register: خليجي سريع ومباشر جداً — سطرين أو ثلاثة تضرب في الصميم وتفتح نقاشاً فورياً على X.",
+    "x_thread": "X Thread Register: إيقاع سريع ومرتب مثل خلاصة خبرة عملية — فكرة واضحة في كل تغريدة بدون حشو.",
+    "facebook_post": "Facebook Register: أدفأ وأقرب للحوار المجتمعي — اشرح القصة أو الفائدة ببساطة واختم بسؤال مباشر.",
+    "instagram_post": "Instagram Register: خفيف ومرتب مع سطر أول قوي قبل '...more' وختام واضح على الـ DM أو واتساب.",
+    "instagram_carousel": "Instagram Carousel Register: عناوين مختصرة واضحة بالخليجي السلس مع مصطلحات إنجليزية نظيفة."
+  },
+  "code_switching_policy": "Keep established tech and platform terms in clean English script (Docker Compose, SQLite WAL, API, CI/CD, VPS, SaaS, MCP, PR, DM) — never translate them stiffly. Keep everyday business and conversational words in natural Gulf Arabic (الأداء، التكلفة، العملاء، التوصيل، الطلب، واتساب).",
+  "seed_corpus": [
+    {
+      "platform_id": "linkedin_post",
+      "tags": ["infrastructure", "vps", "docker", "sqlite", "cost"],
+      "input_text": "نقلنا الباك-إند من managed Kubernetes cluster إلى VPS واحد مع Docker Compose وSQLite WAL، الفاتورة نزلت 75% والـ deploy بقى أسرع.",
+      "output_text": "أغلب المشاريع التقنية الصغيرة تضيع وقتها في تعقيد الـ infrastructure قبل حتى ما يوصلها أول 100 مستخدم.\n\nنقلنا السيرفر بالكامل من cluster مُدار إلى VPS واحد مع Docker Compose وSQLite WAL. النتيجة؟ الفاتورة نزلت 75%، والـ deployment الحين يخلص في أقل من دقيقة بدون صداع صيانة يومي.\n\nابدأ بالحل الأبسط اللي يشيل حملك الحالي، وتوسّع لما الأرقام نفسها تطلب هالشي."
+    },
+    {
+      "platform_id": "x_single",
+      "tags": ["debugging", "api", "sql", "performance", "production"],
+      "input_text": "قضينا 4 ساعات ندور على سبب بطء الـ API وفي الآخر طلع N+1 query ومفيش index على عمود التاريخ.",
+      "output_text": "4 ساعات debugging في production عشان الـ API بطيء، وبالأخير طلع N+1 query وعمود تاريخ بدون index.\n\nقبل ما تزيد RAM أو تركّب Redis فوق المشكلة، شيّك على الـ slow query log أول. 80% من مشاكل الأداء تنحل بسطر SQL واحد."
+    },
+    {
+      "platform_id": "x_single",
+      "tags": ["saas", "pricing", "customers", "shipping"],
+      "input_text": "أغلب المؤسسين يتأخرون في الإطلاق عشان يضيفون ميزات ما طلبها أحد؛ أطلق نسخة بسيطة وخذ رأي أول 10 عملاء.",
+      "output_text": "ترى العميل ما يدور 20 ميزة في أول يوم — يبي حل واضح لمشكلته الحين.\n\nأطلق النسخة الأبسط اللي تشتغل زين، وخذ ملاحظات أول 10 عملاء قبل ما تبني ميزة جديدة."
+    },
+    {
+      "platform_id": "instagram_post",
+      "tags": ["offer", "coffee", "delivery", "dm", "whatsapp"],
+      "input_text": "قهوة محمصة طازة كل جمعة، التوصيل داخل الرياض خلال 24 ساعة، الطلب عبر DM أو واتساب.",
+      "output_text": "دفعة القهوة الجديدة جهزت — محمّصة طازة هالأسبوع عشان يطلع طعمها موزون وبدون مرارة.\n\nالتوصيل داخل الرياض خلال 24 ساعة لباب بيتك.\n\nإذا حاب تحجز طلبك لهالأسبوع، أرسل لنا على الـ DM أو واتساب."
+    },
+    {
+      "platform_id": "linkedin_post",
+      "tags": ["customer-service", "trust", "operations", "business"],
+      "input_text": "تأكيد الطلب خلال ساعة وإبلاغ العميل بموعد الشحن رفع نسبة تكرار الشراء عند العملاء.",
+      "output_text": "أكثر شي يضايق العميل في الطلب أونلاين مو السعر — هو إنه يرسل رسالة وينتظر يومين محد يرد عليه.\n\nعشان كذا اعتمدنا قاعدة بسيطة: نأكد طلبك خلال ساعة، وتوصلك رسالة واضحة بموعد التوصيل على واتساب عشان تكون بالصورة من البداية.\n\nالوضوح البسيط في الخدمة يبني ثقة ما تجيبها أكبر حملة إعلانية."
+    }
+  ],
+  "glossary": [
+    {
+      "source": "docker compose",
+      "target": "Docker Compose",
+      "variants": ["حاويات دوكر", "دوكر كومبوز", "docker-compose"],
+      "kind": "keep_english",
+      "priority": 95
+    },
+    {
+      "source": "api",
+      "target": "API",
+      "variants": ["واجهة برمجة التطبيقات", "apis"],
+      "kind": "keep_english",
+      "priority": 95
+    },
+    {
+      "source": "ci/cd",
+      "target": "CI/CD",
+      "variants": ["التكامل المستمر", "النشر المستمر", "cicd"],
+      "kind": "keep_english",
+      "priority": 95
+    },
+    {
+      "source": "sqlite wal",
+      "target": "SQLite WAL",
+      "variants": ["sqlite"],
+      "kind": "keep_english",
+      "priority": 90
+    },
+    {
+      "source": "vps",
+      "target": "VPS",
+      "variants": ["خادم افتراضي خاص", "سيرفر افتراضي"],
+      "kind": "keep_english",
+      "priority": 90
+    },
+    {
+      "source": "saas",
+      "target": "SaaS",
+      "variants": ["البرمجيات كخدمة"],
+      "kind": "keep_english",
+      "priority": 90
+    },
+    {
+      "source": "llm",
+      "target": "LLM",
+      "variants": ["النموذج اللغوي الكبير", "llms"],
+      "kind": "keep_english",
+      "priority": 88
+    },
+    {
+      "source": "pull request",
+      "target": "PR",
+      "variants": ["طلب سحب", "pr", "prs"],
+      "kind": "keep_english",
+      "priority": 88
+    },
+    {
+      "source": "direct message",
+      "target": "DM",
+      "variants": ["الرسائل المباشرة", "الخاص", "dm"],
+      "kind": "keep_english",
+      "priority": 88
+    },
+    {
+      "source": "whatsapp",
+      "target": "واتساب",
+      "variants": ["WhatsApp", "الواتس آب", "واتس اب"],
+      "kind": "prefer_arabic",
+      "priority": 85
+    },
+    {
+      "source": "order",
+      "target": "طلب",
+      "variants": ["الـ order", "أوردر", "orders"],
+      "kind": "prefer_arabic",
+      "priority": 80
+    },
+    {
+      "source": "shipping",
+      "target": "التوصيل",
+      "variants": ["الشحن السريع", "delivery"],
+      "kind": "prefer_arabic",
+      "priority": 80
+    },
+    {
+      "source": "performance",
+      "target": "الأداء",
+      "variants": ["الـ performance"],
+      "kind": "prefer_arabic",
+      "priority": 70
+    },
+    {
+      "source": "customer",
+      "target": "العميل",
+      "variants": ["الـ customer", "المستهلك"],
+      "kind": "prefer_arabic",
+      "priority": 70
+    }
+  ],
+  "drift_rules": {
+    "anti_bot_patterns": [
+      "في عالم اليوم المتسارع",
+      "في عصرنا الحالي",
+      "في ظل التطور التكنولوجي",
+      "هل تساءلت يوماً",
+      "هل تساءلت يوما",
+      "دعنا نستكشف",
+      "ليس مجرد .* بل هو",
+      "لا يقتصر الأمر على .* بل",
+      "يعد .* بمثابة",
+      "تعد .* بمثابة",
+      "يمثل نقلة نوعية",
+      "إطلاق العنان",
+      "ثورة حقيقية في عالم",
+      "تجربة لا تنسى",
+      "استثنائية بكل المقاييس",
+      "وفي الختام",
+      "ختاماً يمكن القول",
+      "لا تتردد في"
+    ],
+    "formal_drift_markers": [
+      "من أجل",
+      "علاوة على ذلك",
+      "وبالتالي فإن",
+      "حيث أن",
+      "مما يؤدي إلى",
+      "على الرغم من",
+      "سوف نقوم بـ",
+      "بشكل ملحوظ",
+      "ينبغي علينا",
+      "بمثابة"
+    ],
+    "formal_drift_threshold": 2,
+    "over_colloquial_markers": [
+      "فرصة العمر",
+      "الحق قبل النفاذ",
+      "عرض خرافي لا يعوض",
+      "رهيب بشكل جنوني"
+    ],
+    "anglicism_warnings": [
+      "الـ users",
+      "الـ performance",
+      "الـ order",
+      "الـ customer"
+    ],
+    "enable_ngram_signal": false,
+    "min_arabic_chars_for_ngram": 120
+  }
+}

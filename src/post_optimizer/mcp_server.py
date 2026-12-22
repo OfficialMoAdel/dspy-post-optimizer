@@ -18,6 +18,7 @@ from post_optimizer.constants import (
     DEFAULT_WORKSPACE_ID,
     FACT_VAULT_CATEGORIES,
     GLOSSARY_KINDS,
+    WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.platforms import PLATFORM_PROFILES
 from post_optimizer.service import (
@@ -38,6 +39,7 @@ MCP_PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "post-optimizer"
 
 _PLATFORM_ENUM = list(PLATFORM_PROFILES.keys())
+_WARMTH_ENUM = ["auto", *WARMTH_LEVEL_ORDER]
 
 MCP_TOOLS: List[Dict[str, Any]] = [
     {
@@ -164,6 +166,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "language": {"type": "string", "enum": ["auto", "en", "ar"]},
                 "arabic_dialect": {"type": "string"},
                 "register_pack_id": {"type": "string"},
+                "warmth_level": {"type": "string", "enum": _WARMTH_ENUM},
                 "strategy": {
                     "type": "string",
                     "enum": ["pairwise", "hill_climbing"],
@@ -208,6 +211,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "language": {"type": "string", "enum": ["auto", "en", "ar"]},
                 "arabic_dialect": {"type": "string"},
                 "register_pack_id": {"type": "string"},
+                "warmth_level": {"type": "string", "enum": _WARMTH_ENUM},
                 "target_parts": {"type": "integer", "minimum": 2, "maximum": 10, "default": 5},
             },
             "required": ["source_brief"],
@@ -238,6 +242,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "language": {"type": "string", "enum": ["auto", "en", "ar"]},
                 "arabic_dialect": {"type": "string"},
                 "register_pack_id": {"type": "string"},
+                "warmth_level": {"type": "string", "enum": _WARMTH_ENUM},
                 "target_parts": {"type": "integer", "minimum": 2, "maximum": 10, "default": 5},
             },
             "required": ["anchor_content", "source_platform_id", "target_platform_ids"],
@@ -246,7 +251,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "list_register_packs",
-        "description": "List all available pluggable Arabic Register & Dialect Packs (e.g. egyptian_tech_builder, egyptian_business_brand).",
+        "description": "List all available pluggable Arabic Register & Dialect Packs (e.g. egyptian_tech_builder, egyptian_business_brand, white_arabic_tech, gulf_tech_business, levantine_creator).",
         "inputSchema": {
             "type": "object",
             "properties": {},
@@ -365,6 +370,7 @@ class PostOptimizerMCPServer:
             language=args.get("language"),
             arabic_dialect=args.get("arabic_dialect"),
             register_pack_id=args.get("register_pack_id"),
+            warmth_level=args.get("warmth_level"),
             strategy=str(args.get("strategy") or "pairwise"),
             voice_strategy=args.get("voice_strategy"),
             polish_draft=bool(args.get("polish_draft", False)),
@@ -385,6 +391,7 @@ class PostOptimizerMCPServer:
             language=args.get("language"),
             arabic_dialect=args.get("arabic_dialect"),
             register_pack_id=args.get("register_pack_id"),
+            warmth_level=args.get("warmth_level"),
             target_parts=int(args.get("target_parts") or 5),
         )
 
@@ -403,6 +410,7 @@ class PostOptimizerMCPServer:
             language=args.get("language"),
             arabic_dialect=args.get("arabic_dialect"),
             register_pack_id=args.get("register_pack_id"),
+            warmth_level=args.get("warmth_level"),
             target_parts=int(args.get("target_parts") or 5),
         )
 

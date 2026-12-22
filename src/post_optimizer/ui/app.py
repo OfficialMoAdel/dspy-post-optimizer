@@ -20,6 +20,7 @@ from post_optimizer.constants import (
     DEFAULT_ACTIVE_PLATFORMS,
     DEFAULT_REGISTER_PACK_ID,
     DEFAULT_VOICE_STRATEGY,
+    DEFAULT_WARMTH_LEVEL,
     DEFAULT_WORKSPACE_ID,
     ENV_FILE,
     GEPA_DEFAULT_BUDGET,
@@ -33,6 +34,7 @@ from post_optimizer.constants import (
     PAGE_LAYOUT,
     PAGE_TITLE,
     VOICE_STRATEGIES,
+    WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.core.angles import (
     PairwiseJudgeModule,
@@ -88,10 +90,12 @@ from post_optimizer.platforms import (
     ARABIC_DIALECT_PRESETS,
     PERSONA_PRESETS,
     PLATFORM_PROFILES,
+    WARMTH_LEVEL_PRESETS,
     build_platform_context_note,
     get_persona_preset,
     get_platform_profile,
     get_steering_preset,
+    get_warmth_preset,
 )
 from post_optimizer.ui.cache import (
     cached_get_profile_info,
@@ -257,6 +261,10 @@ def _persist_current_settings(**overrides) -> None:
         register_pack_id=overrides.get(
             "register_pack_id",
             st.session_state.get("register_pack_id", DEFAULT_REGISTER_PACK_ID),
+        ),
+        warmth_level=overrides.get(
+            "warmth_level",
+            st.session_state.get("warmth_level", DEFAULT_WARMTH_LEVEL),
         ),
     )
     save_settings(payload)
@@ -432,6 +440,9 @@ def render_sidebar_configuration() -> tuple:
         new_register_pack_id = str(
             st.session_state.get("register_pack_id", DEFAULT_REGISTER_PACK_ID) or ""
         )
+        new_warmth_level = str(
+            st.session_state.get("warmth_level", DEFAULT_WARMTH_LEVEL) or ""
+        )
         if new_language in ("ar", "auto"):
             dialect_ids = list(ARABIC_DIALECT_PRESETS.keys())
             new_dialect = st.selectbox(
@@ -458,6 +469,23 @@ def render_sidebar_configuration() -> tuple:
                 key="register_pack_select",
                 help="Pluggable Arabic voice pack (Seed Corpus + Preferred Glossary + Platform Tone Shift).",
             )
+            warmth_options = ["", *WARMTH_LEVEL_ORDER]
+            safe_warmth = new_warmth_level if new_warmth_level in warmth_options else ""
+            new_warmth_level = st.select_slider(
+                "Warmth / Register Dial",
+                options=warmth_options,
+                value=safe_warmth,
+                format_func=lambda wid: (
+                    "Auto (Pack Default)"
+                    if not wid
+                    else WARMTH_LEVEL_PRESETS[wid].short_label
+                ),
+                key="warmth_register_dial_slider",
+                help="Adjust reader distance across 4 levels: Formal Calm -> White Arabic -> Educated Colloquial -> Warm & Conversational.",
+            )
+            active_warmth_preset = get_warmth_preset(new_warmth_level)
+            if active_warmth_preset is not None:
+                st.caption(f"{active_warmth_preset.label} — {active_warmth_preset.description}")
 
         # Default technical values from session state (preserved cleanly in Creator Mode)
         free_only = bool(st.session_state.free_models_only)
@@ -657,6 +685,8 @@ def render_sidebar_configuration() -> tuple:
             or new_dialect != st.session_state.arabic_dialect
             or new_register_pack_id
             != st.session_state.get("register_pack_id", DEFAULT_REGISTER_PACK_ID)
+            or new_warmth_level
+            != st.session_state.get("warmth_level", DEFAULT_WARMTH_LEVEL)
             or new_studio_mode != st.session_state.studio_mode
         )
         if changed:
@@ -679,6 +709,7 @@ def render_sidebar_configuration() -> tuple:
                 language=new_language,
                 arabic_dialect=new_dialect,
                 register_pack_id=new_register_pack_id,
+                warmth_level=new_warmth_level,
                 studio_mode=new_studio_mode,
             )
             _persist_current_settings()
@@ -711,6 +742,7 @@ def render_sidebar_configuration() -> tuple:
         new_language,
         new_dialect,
         new_register_pack_id,
+        new_warmth_level,
         new_studio_mode,
         new_strategy,
         new_voice_strategy,
@@ -738,6 +770,7 @@ def main() -> None:
         output_language,
         arabic_dialect,
         register_pack_id,
+        warmth_level,
         studio_mode,
         optimization_strategy,
         voice_strategy,
@@ -836,6 +869,7 @@ def main() -> None:
                             pricing_map=pricing_map,
                             register_pack=active_register_pack,
                             workspace_glossary=workspace_glossary,
+                            warmth_level=warmth_level,
                         )
                     st.session_state.campaign_plan = plan
                     st.rerun()
@@ -1268,6 +1302,7 @@ def main() -> None:
                                     input_text=st.session_state.optimizing_text
                                     or input_text.strip(),
                                     workspace_glossary=workspace_glossary,
+                                    warmth_level=warmth_level,
                                 )
                                 locked_prefix = (
                                     extract_first_line_hook(
@@ -1413,6 +1448,7 @@ def main() -> None:
                                         banned_phrases=banned_phrases,
                                         register_pack=active_register_pack,
                                         workspace_glossary=workspace_glossary,
+                                        warmth_level=warmth_level,
                                     )
                                 usage = collect_lm_history_usage(
                                     snap,
@@ -1498,6 +1534,7 @@ def main() -> None:
                 register_pack=active_register_pack,
                 input_text=st.session_state.optimizing_text,
                 workspace_glossary=workspace_glossary,
+                warmth_level=warmth_level,
             )
             compiled_loaded = False
 

@@ -29,6 +29,7 @@ from post_optimizer.constants import (
     DEFAULT_USE_CACHE,
     DEFAULT_USE_COMPILED_VOICE,
     DEFAULT_VOICE_STRATEGY,
+    DEFAULT_WARMTH_LEVEL,
     DEFAULT_WORKSPACE_ID,
 )
 from post_optimizer.models import (
@@ -55,6 +56,7 @@ class SessionStateManager:
         "language": DEFAULT_LANGUAGE,
         "arabic_dialect": DEFAULT_ARABIC_DIALECT,
         "register_pack_id": DEFAULT_REGISTER_PACK_ID,
+        "warmth_level": DEFAULT_WARMTH_LEVEL,
         "studio_mode": DEFAULT_STUDIO_MODE,
         "optimization_strategy": DEFAULT_OPTIMIZATION_STRATEGY,
         "voice_strategy": DEFAULT_VOICE_STRATEGY,
@@ -156,6 +158,7 @@ class SessionStateManager:
             ("language", DEFAULT_LANGUAGE),
             ("arabic_dialect", DEFAULT_ARABIC_DIALECT),
             ("register_pack_id", DEFAULT_REGISTER_PACK_ID),
+            ("warmth_level", DEFAULT_WARMTH_LEVEL),
             ("studio_mode", DEFAULT_STUDIO_MODE),
             ("optimization_strategy", DEFAULT_OPTIMIZATION_STRATEGY),
             ("voice_strategy", DEFAULT_VOICE_STRATEGY),

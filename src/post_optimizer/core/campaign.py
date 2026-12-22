@@ -223,6 +223,7 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
         pricing_map: Optional[Dict[str, ModelPricing]] = None,
         register_pack: Optional[RegisterPack] = None,
         workspace_glossary: Optional[Sequence[GlossaryEntry]] = None,
+        warmth_level: Optional[str] = None,
     ) -> CampaignPlan:
         self.last_usage = TokenUsage()
         brief = (source_brief or "").strip()
@@ -243,6 +244,7 @@ class MultiAngleCampaignGeneratorModule(dspy.Module):
             register_pack=register_pack,
             input_text=brief,
             workspace_glossary=workspace_glossary,
+            warmth_level=warmth_level,
         )
         style_text = format_style_examples(style_examples)
         per_item_budget = (

@@ -37,7 +37,7 @@ from post_optimizer.core.campaign import (
     export_campaign_json,
     export_campaign_markdown,
 )
-from post_optimizer.core.drift_gate import evaluate_drift
+from post_optimizer.core.drift_gate import evaluate_drift, is_colloquial_dialect
 from post_optimizer.core.gepa_trainer import (
     build_gepa_dataset,
     compile_voice_with_gepa,
@@ -552,12 +552,12 @@ def _pack_highlight_kwargs(
     if register_pack is None:
         return {}
     rules = register_pack.drift_rules
-    is_egyptian = register_pack.dialect == "egyptian_colloquial"
+    is_colloquial = is_colloquial_dialect(register_pack.dialect)
     return {
         "anti_bot_patterns": list(rules.anti_bot_patterns) if rules.anti_bot_patterns else None,
         "formal_drift_markers": (
             list(rules.formal_drift_markers)
-            if is_egyptian and rules.formal_drift_markers
+            if is_colloquial and rules.formal_drift_markers
             else None
         ),
         "over_colloquial_markers": (

@@ -32,6 +32,7 @@ from post_optimizer.constants import (
     DEFAULT_WORKSPACE_ID,
     FACT_VAULT_CATEGORIES,
     GLOSSARY_KINDS,
+    WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.helpers import format_thread_for_export, parse_banned_phrases_text
 from post_optimizer.platforms import PLATFORM_PROFILES, get_platform_profile
@@ -265,6 +266,9 @@ def _emit_debug_output(
             + (f" ({pack_name})" if pack_name else ""),
             file=sys.stderr,
         )
+        warmth = debug_ctx.get("warmth_level")
+        if warmth:
+            print(f"[DEBUG] Warmth / Register Dial: {warmth}", file=sys.stderr)
         shift = debug_ctx.get("platform_shift")
         if shift:
             print(f"[DEBUG] Platform Register Shift: {shift}", file=sys.stderr)
@@ -445,6 +449,7 @@ def _cmd_generate(args: argparse.Namespace) -> int:
             language=args.language,
             arabic_dialect=args.dialect,
             register_pack_id=args.pack,
+            warmth_level=args.warmth,
             strategy=args.strategy,
             voice_strategy=args.voice_strategy,
             polish_draft=args.polish_draft,
@@ -509,6 +514,7 @@ def _cmd_campaign(args: argparse.Namespace) -> int:
             language=args.language,
             arabic_dialect=args.dialect,
             register_pack_id=args.pack,
+            warmth_level=args.warmth,
             voice_strategy=args.voice_strategy,
             target_parts=args.parts,
             model=args.model,
@@ -560,6 +566,7 @@ def _cmd_cascade(args: argparse.Namespace) -> int:
             language=args.language,
             arabic_dialect=args.dialect,
             register_pack_id=args.pack,
+            warmth_level=args.warmth,
             target_parts=args.parts,
             model=args.model,
             adapter_key=args.adapter,
@@ -753,6 +760,12 @@ def build_parser() -> argparse.ArgumentParser:
     g_p.add_argument("--dialect", default=None)
     g_p.add_argument("--pack", default=None, help="Register Pack ID (or 'off')")
     g_p.add_argument(
+        "--warmth",
+        default=None,
+        choices=["auto", *WARMTH_LEVEL_ORDER],
+        help="Warmth / Register Dial level (formal_calm, white_arabic, educated_egyptian, warm_brand, or auto)",
+    )
+    g_p.add_argument(
         "--strategy",
         default="pairwise",
         choices=["pairwise", "hill_climbing"],
@@ -799,6 +812,12 @@ def build_parser() -> argparse.ArgumentParser:
     c_p.add_argument("--language", default=None, choices=["auto", "en", "ar"])
     c_p.add_argument("--dialect", default=None)
     c_p.add_argument("--pack", default=None, help="Register Pack ID (or 'off')")
+    c_p.add_argument(
+        "--warmth",
+        default=None,
+        choices=["auto", *WARMTH_LEVEL_ORDER],
+        help="Warmth / Register Dial level (formal_calm, white_arabic, educated_egyptian, warm_brand, or auto)",
+    )
     c_p.add_argument("--voice-strategy", default=None)
     c_p.add_argument("--parts", type=int, default=5)
     c_p.add_argument("--model", default=None)
@@ -839,6 +858,12 @@ def build_parser() -> argparse.ArgumentParser:
     cas_p.add_argument("--language", default=None, choices=["auto", "en", "ar"])
     cas_p.add_argument("--dialect", default=None)
     cas_p.add_argument("--pack", default=None, help="Register Pack ID (or 'off')")
+    cas_p.add_argument(
+        "--warmth",
+        default=None,
+        choices=["auto", *WARMTH_LEVEL_ORDER],
+        help="Warmth / Register Dial level (formal_calm, white_arabic, educated_egyptian, warm_brand, or auto)",
+    )
     cas_p.add_argument("--parts", type=int, default=5)
     cas_p.add_argument("--model", default=None)
     cas_p.add_argument("--adapter", default=None)

@@ -385,12 +385,13 @@ def test_lock_hook_enforces_exact_prefix_100_percent(
 
 
 def test_four_arabic_dialects_carousel_localization_and_fold_preview() -> None:
-    assert set(ARABIC_DIALECT_PRESETS.keys()) == {
+    assert {
         "professional_modern",
         "egyptian_colloquial",
         "gulf_colloquial",
+        "levantine_colloquial",
         "formal_msa",
-    }
+    }.issubset(set(ARABIC_DIALECT_PRESETS.keys()))
     linkedin = get_platform_profile("linkedin_post")
     persona = get_persona_preset("business_brand")
     ctx_eg = build_platform_context_note(

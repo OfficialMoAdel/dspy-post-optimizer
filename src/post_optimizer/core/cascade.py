@@ -115,6 +115,7 @@ class CascadeRepurposerModule(dspy.Module):
         banned_phrases: Optional[Sequence[str]] = None,
         register_pack: Optional[RegisterPack] = None,
         workspace_glossary: Optional[Sequence[GlossaryEntry]] = None,
+        warmth_level: Optional[str] = None,
     ) -> List[CascadeDraft]:
         self.last_usage = TokenUsage()
         if not target_platform_ids:
@@ -146,6 +147,7 @@ class CascadeRepurposerModule(dspy.Module):
                 register_pack=register_pack,
                 input_text=glossary_query_text,
                 workspace_glossary=workspace_glossary,
+                warmth_level=warmth_level,
             )
 
             if prof.kind == "multi":

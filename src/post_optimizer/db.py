@@ -28,10 +28,12 @@ from post_optimizer.constants import (
     DEFAULT_REGISTER_PACK_ID,
     DEFAULT_STUDIO_MODE,
     DEFAULT_VOICE_STRATEGY,
+    DEFAULT_WARMTH_LEVEL,
     DEFAULT_WORKSPACE_ID,
     DEFAULT_WORKSPACE_NAME,
     MAX_HISTORY_ITEMS,
     MAX_OPTIMIZATION_HISTORY_ITEMS,
+    WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.helpers import normalize_categories
 from post_optimizer.lm_factory import get_available_adapters
@@ -200,6 +202,9 @@ def _normalize_settings_dict(raw: Dict[str, Any]) -> Dict[str, Any]:
 
     if merged.get("arabic_dialect") not in ARABIC_DIALECT_PRESETS:
         merged["arabic_dialect"] = DEFAULT_ARABIC_DIALECT
+
+    if merged.get("warmth_level") not in ("", *WARMTH_LEVEL_ORDER):
+        merged["warmth_level"] = DEFAULT_WARMTH_LEVEL
 
     if merged.get("studio_mode") not in ("creator", "lab"):
         merged["studio_mode"] = DEFAULT_STUDIO_MODE

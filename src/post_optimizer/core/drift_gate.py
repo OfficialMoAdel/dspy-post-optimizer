@@ -53,6 +53,32 @@ DEFAULT_ANTI_BOT_PATTERNS: Tuple[str, ...] = (
     "شاركنا رأيك في التعليقات أدناه",
 )
 
+# Colloquial dialects where deterministic `formal_drift_markers` & repeated الذي/التي apply
+COLLOQUIAL_DIALECTS = frozenset(
+    {
+        "egyptian_colloquial",
+        "gulf_colloquial",
+        "levantine_colloquial",
+    }
+)
+
+_DIALECT_DISPLAY_LABELS: Dict[str, str] = {
+    "egyptian_colloquial": "natural educated Egyptian Arabic",
+    "gulf_colloquial": "natural Gulf Arabic",
+    "levantine_colloquial": "natural Levantine Arabic",
+}
+
+
+def is_colloquial_dialect(dialect: Optional[str]) -> bool:
+    """True for Egyptian, Gulf, Levantine, or any custom `*_colloquial` dialect."""
+    clean = (dialect or "").strip().lower()
+    return bool(clean and (clean in COLLOQUIAL_DIALECTS or clean.endswith("_colloquial")))
+
+
+def _dialect_display_label(dialect: str) -> str:
+    return _DIALECT_DISPLAY_LABELS.get(dialect, "natural colloquial Arabic")
+
+
 # Repeated stiff MSA relative pronouns (with optional Arabic proclitics و/ف/ب/ل)
 _MSA_RELATIVE_RE = re.compile(
     rf"(?<![\u0621-\u064A])(?:[وفب]?ال{_DIAC_OPT}(?:ذ{_DIAC_OPT}ي|ت{_DIAC_OPT}ي)|لل{_DIAC_OPT}(?:ذ{_DIAC_OPT}ي|ت{_DIAC_OPT}ي))(?![\u0621-\u064A])"
@@ -408,13 +434,15 @@ def evaluate_drift(
         or (register_pack.dialect if register_pack is not None else "")
         or ""
     ).strip()
+    is_colloquial = is_colloquial_dialect(effective_dialect)
     is_egyptian = effective_dialect == "egyptian_colloquial"
+    dialect_label = _dialect_display_label(effective_dialect)
     arabic_chars = count_arabic_letters(raw)
 
     bot_matches, formal_matches, formal_hit_count = _scan_drift_details(
         raw,
         drift_rules=rules,
-        check_formal_markers=is_egyptian,
+        check_formal_markers=is_colloquial,
     )
 
     over_colloquial: List[str] = []
@@ -447,15 +475,15 @@ def evaluate_drift(
 
     threshold = max(1, int(rules.formal_drift_threshold or 2))
     formal_error_triggered = False
-    if is_egyptian and formal_hit_count > 0:
+    if is_colloquial and formal_hit_count > 0:
         if formal_hit_count >= threshold:
             formal_error_triggered = True
             errors.append(
-                f"Formal MSA drift detected ({formal_hit_count} hits: {', '.join(formal_matches[:4])}); shift back to natural educated Egyptian Arabic."
+                f"Formal MSA drift detected ({formal_hit_count} hits: {', '.join(formal_matches[:4])}); shift back to {dialect_label}."
             )
         else:
             warnings.append(
-                f"Minor formal marker noticed ({formal_matches[0]}); consider a warmer Egyptian phrasing."
+                f"Minor formal marker noticed ({formal_matches[0]}); consider warmer phrasing in {dialect_label}."
             )
 
     if over_colloquial:
@@ -497,12 +525,12 @@ def evaluate_drift(
     repair_parts: List[str] = []
     if bot_matches:
         repair_parts.append(f"remove robotic phrasing ({', '.join(bot_matches[:3])})")
-    if formal_error_triggered and is_egyptian:
+    if formal_error_triggered and is_colloquial:
         hint_markers = (
             f" ({', '.join(formal_matches[:3])})" if formal_matches else ""
         )
         repair_parts.append(
-            f"replace stiff MSA transitions{hint_markers} with natural educated Egyptian phrasing while keeping English brand/technical terms untouched"
+            f"replace stiff MSA transitions{hint_markers} with {dialect_label} while keeping English brand/technical terms untouched"
         )
     repair_hint = (
         "Drift Repair: " + "; ".join(repair_parts) + "."

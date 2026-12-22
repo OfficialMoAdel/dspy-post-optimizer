@@ -78,9 +78,15 @@ def list_register_packs(
     custom_dir: Optional[str] = None,
     bundled_dir: Optional[Path] = None,
 ) -> List[RegisterPack]:
-    """Return all available Register Packs sorted predictably (tech builder first, then by id)."""
+    """Return all available Register Packs sorted predictably (bundled flagship packs first, then by id)."""
     packs = load_all_register_packs(custom_dir=custom_dir, bundled_dir=bundled_dir)
-    preferred_order = {"egyptian_tech_builder": 0, "egyptian_business_brand": 1}
+    preferred_order = {
+        "egyptian_tech_builder": 0,
+        "egyptian_business_brand": 1,
+        "white_arabic_tech": 2,
+        "gulf_tech_business": 3,
+        "levantine_creator": 4,
+    }
     return sorted(
         packs.values(),
         key=lambda p: (preferred_order.get(p.id, 99), p.id),
@@ -112,10 +118,12 @@ def get_platform_register_shift(pack: RegisterPack, platform_id: str) -> str:
 def format_register_pack_context(
     pack: RegisterPack,
     platform_id: str,
+    warmth_override: Optional[str] = None,
 ) -> str:
     """Format active Register Pack directives, platform tone shift, and code-switching policy for prompt injection."""
+    effective_warmth = (warmth_override or "").strip() or pack.warmth_level
     lines: List[str] = [
-        f"Active Register Pack: {pack.name} (id={pack.id}, warmth={pack.warmth_level})."
+        f"Active Register Pack: {pack.name} (id={pack.id}, warmth={effective_warmth})."
     ]
     shift = get_platform_register_shift(pack, platform_id)
     if shift:

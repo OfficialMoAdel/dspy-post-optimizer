@@ -20,6 +20,7 @@ from post_optimizer.models import (
     PlatformProfile,
     RegisterPack,
     SteeringPreset,
+    WarmthPreset,
 )
 
 _URL_PRESENT_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -358,6 +359,14 @@ ARABIC_DIALECT_PRESETS: Dict[str, DialectPreset] = {
             "Write in clean, approachable Gulf Arabic (لهجة خليجية طبيعية ومهذبة) that feels authentic and direct without forced expressions."
         ),
     ),
+    "levantine_colloquial": DialectPreset(
+        id="levantine_colloquial",
+        label="شامية طبيعية (Levantine Arabic)",
+        description="Warm, articulate Levantine Arabic for Jordan, Lebanon, Syria, and Palestine audiences.",
+        guidance=(
+            "Write in natural, warm Levantine Arabic (لهجة شامية مثقفة وطبيعية) that sounds articulate, direct, and genuinely human without forced clichés."
+        ),
+    ),
     "formal_msa": DialectPreset(
         id="formal_msa",
         label="فصحى رسمية (Formal MSA)",
@@ -365,6 +374,58 @@ ARABIC_DIALECT_PRESETS: Dict[str, DialectPreset] = {
         guidance=(
             "Write in clear, accurate Formal Modern Standard Arabic (فصحى رسمية متزنة ودقيقة) with strong clarity and zero AI filler."
         ),
+    ),
+}
+
+
+WARMTH_LEVEL_PRESETS: Dict[str, WarmthPreset] = {
+    "formal_calm": WarmthPreset(
+        id="formal_calm",
+        label="🧊 فصحى حديثة رايقة (Formal Calm)",
+        short_label="فصحى حديثة رايقة",
+        description="Clean, calm modern Arabic with clear authority and zero bureaucratic stiffness.",
+        guidance=(
+            "Keep the register calm, modern, and publication-grade (فصحى حديثة رايقة ومباشرة) — "
+            "measured distance, sharp clarity, zero slang and zero robotic newsroom clichés."
+        ),
+        recommended_pack_id="",
+        recommended_dialect="formal_msa",
+    ),
+    "white_arabic": WarmthPreset(
+        id="white_arabic",
+        label="🌍 عربي أبيض مثقّف (White Arabic)",
+        short_label="عربي أبيض مثقّف",
+        description="Warm pan-Arab educated Arabic understood effortlessly across Egypt, GCC, and the Levant.",
+        guidance=(
+            "Use warm, accessible Pan-Arab White Arabic (عربي أبيض مثقّف وسلس) that resonates across "
+            "Egypt, the Gulf, and the Levant — human and approachable without heavy local slang or stiff MSA."
+        ),
+        recommended_pack_id="white_arabic_tech",
+        recommended_dialect="professional_modern",
+    ),
+    "educated_egyptian": WarmthPreset(
+        id="educated_egyptian",
+        label="💼 عامية شغل ومهنية (Educated Colloquial)",
+        short_label="عامية شغل ومهنية",
+        description="Grounded, peer-to-peer colloquial voice for founders, engineers, and professionals.",
+        guidance=(
+            "Use educated, calm spoken colloquial Arabic (عامية مهنية رايقة مثل قعدة ناس فاهمة في الشغل) — "
+            "warm and credible, preserving English technical/brand terms cleanly without forced jokes."
+        ),
+        recommended_pack_id="egyptian_tech_builder",
+        recommended_dialect="egyptian_colloquial",
+    ),
+    "warm_brand": WarmthPreset(
+        id="warm_brand",
+        label="🤝 عامية قريبة ودافئة (Warm & Conversational)",
+        short_label="عامية قريبة ودافئة",
+        description="Close, friendly everyday voice for brands, stores, creators, and community feeds.",
+        guidance=(
+            "Use close, warm conversational colloquial Arabic (عامية قريبة ودافئة وكلام من القلب للعميل) — "
+            "relatable, concrete, and inviting without pushy ad hype."
+        ),
+        recommended_pack_id="egyptian_business_brand",
+        recommended_dialect="egyptian_colloquial",
     ),
 }
 
@@ -441,6 +502,14 @@ def get_arabic_dialect_preset(dialect_id: str) -> DialectPreset:
     )
 
 
+def get_warmth_preset(warmth_level: Optional[str]) -> Optional[WarmthPreset]:
+    """Resolve a Warmth / Register Dial level ID, or return None if empty/'auto'."""
+    clean = (warmth_level or "").strip()
+    if not clean or clean.lower() == "auto":
+        return None
+    return WARMTH_LEVEL_PRESETS.get(clean)
+
+
 def get_steering_preset(preset_id: str) -> SteeringPreset:
     return STEERING_PRESETS[preset_id]
 
@@ -479,14 +548,16 @@ def build_platform_context_note(
     register_pack: Optional[RegisterPack] = None,
     input_text: str = "",
     workspace_glossary: Optional[Sequence[GlossaryEntry]] = None,
+    warmth_level: Optional[str] = None,
 ) -> str:
-    """Build concise platform + persona + language + dialect + Register Pack + conditional Glossary + Fact Vault guidance."""
+    """Build concise platform + persona + language + dialect + Warmth Dial + Register Pack + conditional Glossary + Fact Vault guidance."""
     effective_dialect = (
         register_pack.dialect
         if register_pack and register_pack.dialect
         else arabic_dialect
     )
     dialect = get_arabic_dialect_preset(effective_dialect)
+    warmth_preset = get_warmth_preset(warmth_level)
     if language == "ar":
         lang_rule = (
             f"Output Language: Write strictly in natural Arabic (العربية). "
@@ -518,11 +589,27 @@ def build_platform_context_note(
     )
     lines.append(lang_rule)
 
+    if warmth_preset is not None and language in ("ar", "auto"):
+        override_note = (
+            f" (User tuned dial from pack default '{register_pack.warmth_level}' to '{warmth_preset.id}' — respect this reader distance while keeping pack glossary & rules.)"
+            if register_pack is not None and register_pack.warmth_level != warmth_preset.id
+            else ""
+        )
+        lines.append(
+            f"Warmth / Register Dial ({warmth_preset.label}): {warmth_preset.guidance}{override_note}"
+        )
+
     if register_pack is not None:
         from post_optimizer.core.register_packs import format_register_pack_context
 
         lines.append("")
-        lines.append(format_register_pack_context(register_pack, platform.id))
+        lines.append(
+            format_register_pack_context(
+                register_pack,
+                platform.id,
+                warmth_override=warmth_preset.id if warmth_preset else None,
+            )
+        )
 
     if input_text and (
         (register_pack is not None and register_pack.glossary)

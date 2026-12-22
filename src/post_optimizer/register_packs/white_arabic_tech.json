@@ -1,0 +1,201 @@
+{
+  "id": "white_arabic_tech",
+  "name": "🌍 White Arabic Tech (عربي أبيض مثقّف — Pan-Arab)",
+  "dialect": "professional_modern",
+  "domain": "tech_it",
+  "warmth_level": "white_arabic",
+  "description": "Warm, crisp Pan-Arab educated white Arabic understood effortlessly across Egypt, GCC, and the Levant — ideal for technical founders, engineers, and B2B educators who want human warmth without heavy local slang or stiff MSA clichés.",
+  "style_rules": [
+    "اكتب بـ 'عربية بيضاء مثقفة وسلسة' يفهمها القارئ في مصر والخليج والشام بنفس الراحة والدفء، بدون فصحى جامدة ولا عامية محلية ثقيلة.",
+    "استخدم جملاً مباشرة وقصيرة وصوتاً عملياً واثقاً كأنك مهندس يشرح خلاصة تجربته لزملائه.",
+    "امنع تماماً تراكيب الذكاء الاصطناعي المعلّبة (في عالم اليوم المتسارع، ليس مجرد X بل هو Y، يُعدّ X بمثابة، إطلاق العنان، نقلة نوعية، وفي الختام).",
+    "تجنّب الروابط البيروقراطية الثقيلة مثل (علاوة على ذلك، حيث أن، وبالتالي فإن، مما يؤدي إلى، بشكل ملحوظ) واستبدلها بربط واضح وبسيط."
+  ],
+  "platform_register_shifts": {
+    "linkedin_post": "LinkedIn Register: عربي أبيض مهني هادئ ومتزن — فقرات قصيرة مرتبة، أرقام وحقائق واضحة، وخلاصة عملية تدعو للنقاش الهادئ.",
+    "x_single": "X Single Register: موجز، حاد، ومباشر — فكرة واحدة مركزة في سطرين أو ثلاثة بدون أي مقدمات أو حشو.",
+    "x_thread": "X Thread Register: إيقاع سريع ومنظم — تغريدة افتتاحية واضحة ثم خطوة أو درس محدد في كل تغريدة بدون إطالة.",
+    "facebook_post": "Facebook Register: أدفأ وأقرب للحوار — احكِ التجربة العملية ببساطة واطرح سؤالاً حقيقياً للجمهور.",
+    "instagram_post": "Instagram Register: خفيف ومركز يكمّل التصميم أو الرسم التوضيحي بسطر أول يجذب القارئ قبل '...more'.",
+    "instagram_carousel": "Instagram Carousel Register: عناوين قصيرة واضحة بالعربي الأبيض مع مصطلحات إنجليزية نظيفة بدون ازدحام."
+  },
+  "code_switching_policy": "Keep established engineering and software terms in clean English script (Docker Compose, SQLite WAL, API, CI/CD, VPS, Kubernetes, MCP, PR, LLM, latency, production) — never force awkward Arabic translations like 'حاويات دوكر' or 'واجهة برمجة التطبيقات'. Keep non-technical words in clean, accessible Arabic (الأداء، التكلفة، المستخدمون، الصيانة، التجربة).",
+  "seed_corpus": [
+    {
+      "platform_id": "linkedin_post",
+      "tags": ["infrastructure", "vps", "docker", "sqlite", "cost"],
+      "input_text": "نقلنا الباك-إند من managed Kubernetes cluster إلى VPS واحد مع Docker Compose وSQLite WAL، الفاتورة نزلت 75% والـ deploy بقى أسرع.",
+      "output_text": "أغلب المشاريع الناشئة تُضيّع أشهرها الأولى في تعقيد البنية التحتية قبل وصول أول 100 مستخدم.\n\nنقلنا الخادم بالكامل من cluster مُدار على السحابة إلى VPS واحد مع Docker Compose وSQLite WAL. النتيجة كانت واضحة: انخفضت الفاتورة 75%، وأصبح الـ deployment ينتهي في أقل من دقيقة دون أعباء صيانة يومية.\n\nابدأ دائماً بالحل الأبسط الذي يتحمّل حملك الحالي، وتوسّع عندما تطلب الأرقام ذلك فعلاً."
+    },
+    {
+      "platform_id": "x_single",
+      "tags": ["debugging", "api", "sql", "performance", "production"],
+      "input_text": "قضينا 4 ساعات ندور على سبب بطء الـ API وفي الآخر طلع N+1 query ومفيش index على عمود التاريخ.",
+      "output_text": "4 ساعات debugging في production بسبب بطء الـ API، وفي النهاية تبيّن أن السبب N+1 query وعمود تاريخ بلا index.\n\nقبل أن تضيف RAM أو Redis فوق المشكلة، افتح الـ slow query log أولاً. 80% من مشاكل الأداء نحلّها بسطر SQL واحد."
+    },
+    {
+      "platform_id": "linkedin_post",
+      "tags": ["ai", "llm", "python", "validation", "engineering"],
+      "input_text": "الفرق بين رمي كل القواعد في prompt واحد وبين فصل التوليد عن التحقق البرمجي في Python.",
+      "output_text": "أكبر خطأ شائع عند العمل مع الـ LLM هو تكديس 15 قاعدة داخل prompt واحد وانتظار مخرجات ثابتة في كل مرة.\n\nما صنع الفارق معنا فعلاً هو فصل الصياغة عن التحقق: يتولى الـ LLM الكتابة والاستنتاج، ويتولى كود Python حتمي (validator) فحص القيود قبل وصول النتيجة للمستخدم.\n\nالنماذج اللغوية ممتازة في الصياغة، لكن الكود الحتمي هو ما يمنحك الثقة في بيئة الـ production."
+    },
+    {
+      "platform_id": "x_single",
+      "tags": ["code-review", "pr", "git", "shipping"],
+      "input_text": "الـ PR الكبير بياخد أيام ومحدش بيقرأه بتركيز، الـ PR الصغير بيتراجع في 10 دقائق.",
+      "output_text": "عندما ترسل PR يضم 1,200 سطر، لا أحد يراجعه بتركيز حقيقي — الجميع يكتب LGTM وينتقل للمهمة التالية.\n\nقسّم عملك إلى PRs صغيرة واضحة الهدف: تنتهي المراجعة في 10 دقائق، ونكتشف الأخطاء قبل الـ merge."
+    },
+    {
+      "platform_id": "linkedin_post",
+      "tags": ["architecture", "testing", "cli", "mcp", "streamlit"],
+      "input_text": "فصلنا المنطق الأساسي عن Streamlit فقدرنا نشغّل 150 اختباراً سريعاً ونضيف CLI وMCP بدون إعادة كتابة.",
+      "output_text": "إذا كان منطق العمل مربوطاً مباشرة بالواجهة، فأنت تبني نسخة يصعب اختبارها أو توسيعها لاحقاً.\n\nعندما فصلنا الـ core engine بالكامل عن Streamlit، شغّلنا أكثر من 150 اختباراً آلياً بدون إنترنت في أقل من دقيقة، وبنينا فوق الكود نفسه CLI وMCP server خلال يوم واحد دون إعادة كتابة المنطق الأساسي.\n\nفصل الطبقات يبدو ترفاً في الأسبوع الأول، لكنه ينقذ المشروع في الشهر الثالث."
+    }
+  ],
+  "glossary": [
+    {
+      "source": "docker compose",
+      "target": "Docker Compose",
+      "variants": ["حاويات دوكر", "دوكر كومبوز", "docker-compose"],
+      "kind": "keep_english",
+      "priority": 95
+    },
+    {
+      "source": "api",
+      "target": "API",
+      "variants": ["واجهة برمجة التطبيقات", "apis"],
+      "kind": "keep_english",
+      "priority": 95
+    },
+    {
+      "source": "ci/cd",
+      "target": "CI/CD",
+      "variants": ["التكامل المستمر", "النشر المستمر", "cicd"],
+      "kind": "keep_english",
+      "priority": 95
+    },
+    {
+      "source": "sqlite wal",
+      "target": "SQLite WAL",
+      "variants": ["sqlite", "قاعدة بيانات sqlite"],
+      "kind": "keep_english",
+      "priority": 90
+    },
+    {
+      "source": "vps",
+      "target": "VPS",
+      "variants": ["خادم افتراضي خاص", "سيرفر افتراضي"],
+      "kind": "keep_english",
+      "priority": 90
+    },
+    {
+      "source": "kubernetes",
+      "target": "Kubernetes",
+      "variants": ["كوبرنيتس", "k8s"],
+      "kind": "keep_english",
+      "priority": 90
+    },
+    {
+      "source": "mcp",
+      "target": "MCP",
+      "variants": ["بروتوكول سياق النموذج", "mcp server"],
+      "kind": "keep_english",
+      "priority": 90
+    },
+    {
+      "source": "llm",
+      "target": "LLM",
+      "variants": ["النموذج اللغوي الكبير", "llms"],
+      "kind": "keep_english",
+      "priority": 88
+    },
+    {
+      "source": "pull request",
+      "target": "PR",
+      "variants": ["طلب سحب", "pr", "prs"],
+      "kind": "keep_english",
+      "priority": 88
+    },
+    {
+      "source": "latency",
+      "target": "latency",
+      "variants": ["زمن الاستجابة", "الكمون"],
+      "kind": "keep_english",
+      "priority": 85
+    },
+    {
+      "source": "production",
+      "target": "production",
+      "variants": ["بيئة الإنتاج", "الإنتاج الفعلي"],
+      "kind": "keep_english",
+      "priority": 85
+    },
+    {
+      "source": "deployment",
+      "target": "deployment",
+      "variants": ["deploy", "deployed", "deploying", "النشر البرمجي"],
+      "kind": "keep_english",
+      "priority": 80
+    },
+    {
+      "source": "performance",
+      "target": "الأداء",
+      "variants": ["الـ performance"],
+      "kind": "prefer_arabic",
+      "priority": 70
+    },
+    {
+      "source": "users",
+      "target": "المستخدمين",
+      "variants": ["الـ users", "user"],
+      "kind": "prefer_arabic",
+      "priority": 70
+    },
+    {
+      "source": "cost",
+      "target": "التكلفة",
+      "variants": ["الـ cost", "cloud bill"],
+      "kind": "prefer_arabic",
+      "priority": 70
+    }
+  ],
+  "drift_rules": {
+    "anti_bot_patterns": [
+      "في عالم اليوم المتسارع",
+      "في عصرنا الحالي",
+      "في ظل التطور التكنولوجي",
+      "هل تساءلت يوماً",
+      "هل تساءلت يوما",
+      "دعنا نستكشف",
+      "ليس مجرد .* بل هو",
+      "لا يقتصر الأمر على .* بل",
+      "يعد .* بمثابة",
+      "تعد .* بمثابة",
+      "يمثل نقلة نوعية",
+      "إطلاق العنان",
+      "ثورة حقيقية في عالم",
+      "تجربة لا تنسى",
+      "استثنائية بكل المقاييس",
+      "وفي الختام",
+      "ختاماً يمكن القول",
+      "لا تتردد في",
+      "شاركنا رأيك في التعليقات أدناه"
+    ],
+    "formal_drift_markers": [],
+    "formal_drift_threshold": 3,
+    "over_colloquial_markers": [
+      "يا صاحبي",
+      "جامد أوي",
+      "هتتصدم",
+      "فرصة العمر"
+    ],
+    "anglicism_warnings": [
+      "الـ users",
+      "الـ performance",
+      "عملنا improve",
+      "better experience"
+    ],
+    "enable_ngram_signal": false,
+    "min_arabic_chars_for_ngram": 120
+  }
+}

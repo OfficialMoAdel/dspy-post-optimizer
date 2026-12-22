@@ -256,6 +256,13 @@ DEFAULT_CAMPAIGN_ANGLE_IDS: List[str] = [
 
 # Phase 4: Register & Dialect Engine Defaults (v12)
 DEFAULT_REGISTER_PACK_ID = ""
+DEFAULT_WARMTH_LEVEL = ""
+WARMTH_LEVEL_ORDER = (
+    "formal_calm",
+    "white_arabic",
+    "educated_egyptian",
+    "warm_brand",
+)
 MAX_GLOSSARY_MATCHES = 5
 GLOSSARY_KINDS: List[str] = [
     "keep_english",

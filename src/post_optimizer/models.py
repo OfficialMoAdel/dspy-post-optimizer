@@ -161,6 +161,18 @@ class DialectPreset(BaseModel):
     guidance: str
 
 
+class WarmthPreset(BaseModel):
+    """One stop on the 4-level Warmth / Register Dial controlling reader distance."""
+
+    id: Literal["formal_calm", "white_arabic", "educated_egyptian", "warm_brand"]
+    label: str
+    short_label: str
+    description: str
+    guidance: str
+    recommended_pack_id: str = ""
+    recommended_dialect: str = "professional_modern"
+
+
 class SteeringPreset(BaseModel):
     """One-click surgical steering control applied to an existing winning post."""
 
