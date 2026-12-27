@@ -10,19 +10,16 @@ Supports:
 import base64
 import html
 import io
-import ipaddress
 import json
 import re
-import socket
 import xml.etree.ElementTree as ET
 import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, urlparse
 
 import dspy
-import requests
 
 from post_optimizer.constants import (
     FACT_VAULT_CATEGORIES,
@@ -41,17 +38,15 @@ from post_optimizer.models import (
     ModelPricing,
     TokenUsage,
 )
-
-USER_AGENT = "ContentStudioBot/1.0"
-
-_BLOCKED_HOSTNAMES = {
-    "localhost",
-    "localhost.localdomain",
-    "ip6-localhost",
-    "ip6-loopback",
-    "metadata.google.internal",
-    "metadata",
-}
+from post_optimizer.transport.http_client import (
+    USER_AGENT,
+    HttpTransportError,
+    read_bounded_response_text,
+    safe_http_get,
+)
+from post_optimizer.transport.http_client import (
+    validate_public_url as _transport_validate_public_url,
+)
 
 _GITHUB_RESERVED_OWNERS = {
     "about",
@@ -107,20 +102,8 @@ class IngestError(RuntimeError):
 
 
 # =============================================================================
-# 1. SSRF Protection & Safe HTTP Fetch
+# 1. SSRF Protection & Safe HTTP Fetch (Compatibility Edge -> transport.http_client)
 # =============================================================================
-
-
-def _is_disallowed_ip(ip_obj: ipaddress._BaseAddress) -> bool:
-    return bool(
-        ip_obj.is_private
-        or ip_obj.is_loopback
-        or ip_obj.is_link_local
-        or ip_obj.is_multicast
-        or ip_obj.is_reserved
-        or ip_obj.is_unspecified
-        or not ip_obj.is_global
-    )
 
 
 def validate_public_url(
@@ -128,97 +111,15 @@ def validate_public_url(
     resolver: Optional[Callable[..., Any]] = None,
 ) -> str:
     """Validate scheme, hostname, and resolved IP addresses to prevent SSRF attacks."""
-    cleaned = (url or "").strip()
-    if not cleaned:
-        raise IngestError("URL is empty.")
-
-    parsed = urlparse(cleaned)
-    if parsed.scheme not in ("http", "https"):
-        raise IngestError(
-            f"Unsupported URL scheme '{parsed.scheme or 'none'}'. Only http and https are allowed."
-        )
-    host = (parsed.hostname or "").strip().lower().rstrip(".")
-    if not host:
-        raise IngestError("URL must include a valid public hostname.")
-
-    if (
-        host in _BLOCKED_HOSTNAMES
-        or host.endswith(".local")
-        or host.endswith(".internal")
-        or host.endswith(".localhost")
-    ):
-        raise IngestError(f"Blocked internal/local hostname: {host}")
-
-    # Direct IP literal check
     try:
-        ip_literal = ipaddress.ip_address(host)
-        if _is_disallowed_ip(ip_literal):
-            raise IngestError(f"Blocked non-public IP address: {host}")
-        return cleaned
-    except ValueError:
-        pass
-
-    # DNS resolution check (guards against DNS rebinding to private/metadata IPs)
-    resolve_fn = resolver or socket.getaddrinfo
-    try:
-        infos = resolve_fn(host, parsed.port or (443 if parsed.scheme == "https" else 80))
-    except OSError as exc:
-        raise IngestError(f"Could not resolve hostname '{host}': {exc}") from exc
-
-    resolved_ips: List[str] = []
-    for info in infos:
-        sockaddr = info[4]
-        if sockaddr:
-            resolved_ips.append(str(sockaddr[0]))
-
-    if not resolved_ips:
-        raise IngestError(f"Hostname '{host}' resolved to no IP addresses.")
-
-    for ip_str in resolved_ips:
-        clean_ip = ip_str.split("%", 1)[0].strip()
-        try:
-            ip_obj = ipaddress.ip_address(clean_ip)
-        except ValueError as exc:
-            raise IngestError(
-                f"Blocked hostname '{host}' resolving to unparseable IP ({ip_str})."
-            ) from exc
-        if _is_disallowed_ip(ip_obj):
-            raise IngestError(
-                f"Blocked hostname '{host}' resolving to non-public IP ({ip_str})."
-            )
-
-    return cleaned
+        return _transport_validate_public_url(url, resolver=resolver)
+    except HttpTransportError as exc:
+        raise IngestError(str(exc)) from exc
 
 
 def _read_bounded_response_text(resp: Any, max_bytes: int) -> str:
     """Read HTTP response text safely without buffering unbounded payloads into RAM."""
-    iter_content = getattr(resp, "iter_content", None)
-    if callable(iter_content):
-        buf = bytearray()
-        try:
-            for chunk in iter_content(chunk_size=65536):
-                if not chunk:
-                    continue
-                if isinstance(chunk, str):
-                    chunk = chunk.encode("utf-8", errors="replace")
-                remaining = max_bytes - len(buf)
-                if remaining <= 0:
-                    break
-                buf.extend(chunk[:remaining])
-                if len(buf) >= max_bytes:
-                    break
-        finally:
-            close_fn = getattr(resp, "close", None)
-            if callable(close_fn):
-                close_fn()
-        return bytes(buf).decode("utf-8", errors="replace")
-
-    raw_content = getattr(resp, "content", None)
-    if isinstance(raw_content, (bytes, bytearray)):
-        if len(raw_content) > max_bytes:
-            raw_content = raw_content[:max_bytes]
-        return bytes(raw_content).decode("utf-8", errors="replace")
-    return str(getattr(resp, "text", "") or "")[:max_bytes]
+    return read_bounded_response_text(resp, max_bytes=max_bytes)
 
 
 def _safe_http_get(
@@ -230,53 +131,18 @@ def _safe_http_get(
     resolver: Optional[Callable[..., Any]] = None,
 ) -> Tuple[int, str, Dict[str, str]]:
     """Fetch a public URL safely with SSRF checks on initial URL & redirects, plus bounded streaming."""
-    safe_url = validate_public_url(url, resolver=resolver)
-    req_headers = {"User-Agent": USER_AGENT}
-    if headers:
-        req_headers.update(headers)
-
-    getter = http_get or requests.get
-    current_url = safe_url
-    resp = None
-    max_redirects = 3
-
-    for hop in range(max_redirects + 1):
-        try:
-            resp = getter(
-                current_url,
-                headers=req_headers,
-                timeout=timeout,
-                allow_redirects=False,
-                stream=True,
-            )
-        except requests.RequestException as exc:
-            raise IngestError(f"HTTP request failed for '{current_url}': {exc}") from exc
-        except OSError as exc:
-            raise IngestError(f"Network error while fetching '{current_url}': {exc}") from exc
-
-        status = int(getattr(resp, "status_code", 200))
-        resp_headers = dict(getattr(resp, "headers", {}) or {})
-        if status in (301, 302, 303, 307, 308):
-            location = (resp_headers.get("Location") or resp_headers.get("location") or "").strip()
-            close_fn = getattr(resp, "close", None)
-            if callable(close_fn):
-                close_fn()
-            if not location:
-                break
-            if hop >= max_redirects:
-                raise IngestError(
-                    f"Too many HTTP redirects (>{max_redirects}) while fetching '{url}'."
-                )
-            resolved_next = urljoin(current_url, location)
-            current_url = validate_public_url(resolved_next, resolver=resolver)
-            continue
-        break
-
-    assert resp is not None
-    status = int(getattr(resp, "status_code", 200))
-    resp_headers = dict(getattr(resp, "headers", {}) or {})
-    text = _read_bounded_response_text(resp, max_bytes=max_bytes)
-    return status, text, resp_headers
+    try:
+        return safe_http_get(
+            url,
+            headers=headers,
+            timeout=timeout,
+            max_bytes=max_bytes,
+            http_get=http_get,
+            resolver=resolver,
+            user_agent=USER_AGENT,
+        )
+    except HttpTransportError as exc:
+        raise IngestError(str(exc)) from exc
 
 
 # =============================================================================
