@@ -5,11 +5,9 @@ persistence layer so CLI, MCP server, scripts, and future APIs share one single 
 """
 
 import os
-import socket
+import socket  # noqa: F401 - compatibility seam for tests monkeypatching service.socket
 import sys
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
@@ -17,6 +15,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 import dspy
 from dotenv import dotenv_values
 
+from post_optimizer.clients.openrouter_client import check_openrouter_reachability
 from post_optimizer.constants import (
     DEFAULT_ACTIVE_PLATFORMS,
     DEFAULT_ARABIC_DIALECT,
@@ -31,7 +30,6 @@ from post_optimizer.constants import (
     ENV_FILE,
     GLOSSARY_KINDS,
     INGEST_MAX_BYTES,
-    OPENROUTER_API_BASE,
     WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.core.angles import (
@@ -584,42 +582,7 @@ def doctor_payload(
     }
 
     if check_network:
-        dns_ok = False
-        dns_detail = ""
-        try:
-            infos = socket.getaddrinfo("openrouter.ai", 443)
-            dns_ok = bool(infos)
-            dns_detail = str(infos[0][4][0]) if infos else ""
-        except OSError as exc:
-            dns_detail = str(exc)
-
-        https_ok = False
-        https_status: Optional[int] = None
-        https_detail = ""
-        if dns_ok:
-            req = urllib.request.Request(
-                f"{OPENROUTER_API_BASE}/models",
-                method="GET",
-                headers={"User-Agent": "post-optimizer-doctor"},
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=5) as resp:
-                    https_status = int(getattr(resp, "status", 200))
-                    https_ok = 200 <= https_status < 500
-            except urllib.error.HTTPError as exc:
-                https_status = int(exc.code)
-                https_ok = 200 <= https_status < 500
-                https_detail = str(exc.reason)
-            except Exception as exc:
-                https_detail = str(exc)
-        checks["network"] = {
-            "ok": dns_ok and https_ok,
-            "dns_ok": dns_ok,
-            "dns_detail": dns_detail,
-            "https_ok": https_ok,
-            "https_status": https_status,
-            "https_detail": https_detail,
-        }
+        checks["network"] = check_openrouter_reachability(timeout=5)
     else:
         checks["network"] = {"ok": True, "skipped": True}
 
