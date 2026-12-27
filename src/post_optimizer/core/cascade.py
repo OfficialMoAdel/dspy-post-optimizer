@@ -8,7 +8,8 @@ from typing import Any, List, Optional, Sequence, Tuple, Union
 import dspy
 
 from post_optimizer.constants import DEFAULT_ARABIC_DIALECT
-from post_optimizer.core.validators import PostValidator, repair_lm_context
+from post_optimizer.core.repair import repair_multi_draft, repair_single_draft
+from post_optimizer.core.validators import PostValidator
 from post_optimizer.helpers import (
     clean_tweet_text,
     extract_prediction_usage,
@@ -352,41 +353,22 @@ class CascadeRepurposerModule(dspy.Module):
         warmth_level: Optional[str] = None,
         language: Optional[str] = None,
     ) -> Tuple[str, str, ValidationResult]:
-        kwargs = dict(ex.inputs())
-        kwargs["platform_rules"] = (
-            f"{kwargs['platform_rules']}\nCRITICAL REPAIR REQUIREMENT: {feedback}"
+        text, visual, validation, usage_delta = repair_single_draft(
+            predictor=self.single_adapter,
+            ex=ex,
+            prof=prof,
+            context_key="platform_rules",
+            output_field="adapted_content",
+            feedback=feedback,
+            active_lm=active_lm,
+            custom_max_chars=None,
+            banned_phrases=banned_phrases,
+            register_pack=register_pack,
+            warmth_level=warmth_level,
+            language=language,
         )
-        try:
-            if active_lm is not None:
-                with repair_lm_context(active_lm, 1):
-                    pred = self.single_adapter(**kwargs)
-            else:
-                pred = self.single_adapter(**kwargs)
-            self.last_usage = self.last_usage + extract_prediction_usage(pred)
-            text = clean_tweet_text(str(getattr(pred, "adapted_content", "")))
-            visual = (getattr(pred, "visual_suggestion", "") or "").strip()
-            return (
-                text,
-                visual,
-                PostValidator.validate_single(
-                    text,
-                    platform=prof,
-                    banned_phrases=banned_phrases,
-                    register_pack=register_pack,
-                    warmth_level=warmth_level,
-                    language=language,
-                ),
-            )
-        except Exception as e:
-            return (
-                "",
-                "",
-                ValidationResult(
-                    is_valid=False,
-                    max_chars=prof.max_chars,
-                    errors=[f"Repair failed: {e}"],
-                ),
-            )
+        self.last_usage = self.last_usage + usage_delta
+        return text, visual, validation
 
     def _repair_multi(
         self,
@@ -400,44 +382,18 @@ class CascadeRepurposerModule(dspy.Module):
         warmth_level: Optional[str] = None,
         language: Optional[str] = None,
     ) -> Tuple[List[str], str, ValidationResult]:
-        kwargs = dict(ex.inputs())
-        kwargs["platform_rules"] = (
-            f"{kwargs['platform_rules']}\nCRITICAL REPAIR REQUIREMENT: {feedback}"
+        parts, visual, validation, usage_delta = repair_multi_draft(
+            predictor=self.multi_adapter,
+            ex=ex,
+            prof=prof,
+            context_key="platform_rules",
+            per_item_budget=per_item_budget,
+            feedback=feedback,
+            active_lm=active_lm,
+            banned_phrases=banned_phrases,
+            register_pack=register_pack,
+            warmth_level=warmth_level,
+            language=language,
         )
-        try:
-            if active_lm is not None:
-                with repair_lm_context(active_lm, 1):
-                    pred = self.multi_adapter(**kwargs)
-            else:
-                pred = self.multi_adapter(**kwargs)
-            self.last_usage = self.last_usage + extract_prediction_usage(pred)
-            parts = [
-                strip_leading_numbering(str(p))
-                for p in (getattr(pred, "parts", None) or [])
-                if str(p).strip()
-            ]
-            visual = (getattr(pred, "visual_suggestion", "") or "").strip()
-            return (
-                parts,
-                visual,
-                PostValidator.validate_multi(
-                    parts,
-                    platform=prof,
-                    expected_count=None,
-                    custom_max_chars=per_item_budget,
-                    banned_phrases=banned_phrases,
-                    register_pack=register_pack,
-                    warmth_level=warmth_level,
-                    language=language,
-                ),
-            )
-        except Exception as e:
-            return (
-                [],
-                "",
-                ValidationResult(
-                    is_valid=False,
-                    max_chars=per_item_budget,
-                    errors=[f"Repair failed: {e}"],
-                ),
-            )
+        self.last_usage = self.last_usage + usage_delta
+        return parts, visual, validation
