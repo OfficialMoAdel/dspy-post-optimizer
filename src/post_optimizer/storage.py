@@ -12,26 +12,6 @@ from typing import Any, Dict, List, Optional
 
 from post_optimizer.constants import (
     CATEGORIES_FILE,
-    DEFAULT_ACTIVE_PLATFORMS,
-    DEFAULT_ADAPTER,
-    DEFAULT_ARABIC_DIALECT,
-    DEFAULT_ENABLE_STREAMING,
-    DEFAULT_EVALUATOR_MODEL,
-    DEFAULT_FREE_MODELS_ONLY,
-    DEFAULT_ITERATIONS,
-    DEFAULT_LANGUAGE,
-    DEFAULT_MODEL,
-    DEFAULT_OPTIMIZATION_STRATEGY,
-    DEFAULT_PARALLEL_ANGLES,
-    DEFAULT_PATIENCE,
-    DEFAULT_PERSONA_ID,
-    DEFAULT_PLATFORM_ID,
-    DEFAULT_REGISTER_PACK_ID,
-    DEFAULT_STUDIO_MODE,
-    DEFAULT_USE_CACHE,
-    DEFAULT_USE_COMPILED_VOICE,
-    DEFAULT_VOICE_STRATEGY,
-    DEFAULT_WARMTH_LEVEL,
     HISTORY_FILE,
     MAX_HISTORY_ITEMS,
     MAX_OPTIMIZATION_HISTORY_ITEMS,
@@ -39,16 +19,13 @@ from post_optimizer.constants import (
     PLATFORM_CATEGORIES_FILE,
     SETTINGS_FILE,
     THREAD_CATEGORIES_FILE,
-    WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.helpers import normalize_categories
 from post_optimizer.lm_factory import get_available_adapters
 from post_optimizer.models import CategoryConfig, OptimizationRecord
-from post_optimizer.openrouter import is_free_model_id
-from post_optimizer.platforms import (
-    ARABIC_DIALECT_PRESETS,
-    PLATFORM_PROFILES,
-)
+from post_optimizer.platforms import PLATFORM_PROFILES
+from post_optimizer.shared.settings import get_default_settings, normalize_settings
+from post_optimizer.shared.text import is_free_model_id
 
 logger = logging.getLogger(__name__)
 
@@ -83,31 +60,6 @@ def atomic_write_json(path: str, payload: Any, ensure_ascii: bool = False) -> No
             except OSError:
                 pass
         raise StorageError(f"Failed to write {path}: {e}") from e
-
-
-def get_default_settings() -> Dict[str, Any]:
-    return {
-        "selected_model": DEFAULT_MODEL,
-        "evaluator_model": DEFAULT_EVALUATOR_MODEL,
-        "iterations": DEFAULT_ITERATIONS,
-        "patience": DEFAULT_PATIENCE,
-        "use_cache": DEFAULT_USE_CACHE,
-        "adapter": DEFAULT_ADAPTER,
-        "use_parallel_angles": DEFAULT_PARALLEL_ANGLES,
-        "enable_streaming": DEFAULT_ENABLE_STREAMING,
-        "use_compiled_voice": DEFAULT_USE_COMPILED_VOICE,
-        "platform_id": DEFAULT_PLATFORM_ID,
-        "active_platforms": list(DEFAULT_ACTIVE_PLATFORMS),
-        "persona_id": DEFAULT_PERSONA_ID,
-        "language": DEFAULT_LANGUAGE,
-        "arabic_dialect": DEFAULT_ARABIC_DIALECT,
-        "register_pack_id": DEFAULT_REGISTER_PACK_ID,
-        "warmth_level": DEFAULT_WARMTH_LEVEL,
-        "free_models_only": DEFAULT_FREE_MODELS_ONLY,
-        "studio_mode": DEFAULT_STUDIO_MODE,
-        "optimization_strategy": DEFAULT_OPTIMIZATION_STRATEGY,
-        "voice_strategy": DEFAULT_VOICE_STRATEGY,
-    }
 
 
 def load_all_platform_categories(
@@ -171,51 +123,11 @@ def load_settings(settings_file: str = SETTINGS_FILE) -> Dict[str, Any]:
             with open(settings_file, "r", encoding="utf-8") as f:
                 settings = json.load(f)
             if isinstance(settings, dict):
-                merged = get_default_settings()
-                merged.update(settings)
-                valid_active = [
-                    p
-                    for p in merged.get("active_platforms", [])
-                    if p in PLATFORM_PROFILES
-                ]
-                if not valid_active:
-                    valid_active = list(DEFAULT_ACTIVE_PLATFORMS)
-                merged["active_platforms"] = valid_active
-                if merged.get("platform_id") not in valid_active:
-                    merged["platform_id"] = valid_active[0]
-
-                valid_adapters = set(get_available_adapters().values())
-                if merged.get("adapter") not in valid_adapters:
-                    merged["adapter"] = DEFAULT_ADAPTER
-
-                if merged.get("arabic_dialect") not in ARABIC_DIALECT_PRESETS:
-                    merged["arabic_dialect"] = DEFAULT_ARABIC_DIALECT
-
-                if merged.get("warmth_level") not in ("", *WARMTH_LEVEL_ORDER):
-                    merged["warmth_level"] = DEFAULT_WARMTH_LEVEL
-
-                if merged.get("studio_mode") not in ("creator", "lab"):
-                    merged["studio_mode"] = DEFAULT_STUDIO_MODE
-
-                if merged.get("optimization_strategy") not in (
-                    "pairwise",
-                    "hill_climbing",
-                ):
-                    merged["optimization_strategy"] = DEFAULT_OPTIMIZATION_STRATEGY
-
-                if merged.get("voice_strategy") not in (
-                    "dynamic_few_shot",
-                    "gepa",
-                    "hybrid",
-                ):
-                    merged["voice_strategy"] = DEFAULT_VOICE_STRATEGY
-
-                has_paid_model = not is_free_model_id(
-                    str(merged.get("selected_model", ""))
-                ) or not is_free_model_id(str(merged.get("evaluator_model", "")))
-                if has_paid_model:
-                    merged["free_models_only"] = False
-                return merged
+                return normalize_settings(
+                    settings,
+                    ensure_workspace_id=False,
+                    valid_adapters=set(get_available_adapters().values()),
+                )
 
         defaults = get_default_settings()
         if not is_free_model_id(defaults["selected_model"]) or not is_free_model_id(

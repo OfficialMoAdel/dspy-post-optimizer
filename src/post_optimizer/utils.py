@@ -55,15 +55,15 @@ from post_optimizer.openrouter import (
     estimate_usage_cost,
     fetch_openrouter_catalog,
     fetch_openrouter_models,
-    is_free_model_id,
 )
 from post_optimizer.platforms import get_platform_profile
+from post_optimizer.shared.settings import get_default_settings
+from post_optimizer.shared.text import is_free_model_id
 from post_optimizer.storage import (
     StorageError,
     add_optimization_record,
     add_to_input_history,
     atomic_write_json,
-    get_default_settings,
 )
 
 # Backwards-compatible alias for tests/callers

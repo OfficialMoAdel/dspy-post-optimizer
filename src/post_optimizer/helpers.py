@@ -14,22 +14,6 @@ from post_optimizer.constants import (
     AI_PREAMBLE_PREFIXES,
     AI_SLOP_PHRASES_AR,
     AI_SLOP_PHRASES_EN,
-    DEFAULT_ACTIVE_PLATFORMS,
-    DEFAULT_ADAPTER,
-    DEFAULT_ARABIC_DIALECT,
-    DEFAULT_ENABLE_STREAMING,
-    DEFAULT_FREE_MODELS_ONLY,
-    DEFAULT_LANGUAGE,
-    DEFAULT_OPTIMIZATION_STRATEGY,
-    DEFAULT_PARALLEL_ANGLES,
-    DEFAULT_PERSONA_ID,
-    DEFAULT_PLATFORM_ID,
-    DEFAULT_REGISTER_PACK_ID,
-    DEFAULT_STUDIO_MODE,
-    DEFAULT_USE_COMPILED_VOICE,
-    DEFAULT_VOICE_STRATEGY,
-    DEFAULT_WARMTH_LEVEL,
-    DEFAULT_WORKSPACE_ID,
     MAX_SCORE,
     THREAD_NUMBERING_RESERVE,
     TWEET_MAX_LENGTH,
@@ -44,6 +28,7 @@ from post_optimizer.models import (
     PlatformProfile,
     TokenUsage,
 )
+from post_optimizer.shared.settings import build_settings_dict  # noqa: F401
 
 URL_REGEX = re.compile(r"https?://[^\s<>\"'()]+|www\.[^\s<>\"'()]+", re.IGNORECASE)
 URL_TRAILING_PUNCT = ".,!?;:]}"
@@ -821,54 +806,6 @@ def render_word_diff_html(original: str, optimized: str) -> str:
                     add.startswith("\n"),
                 )
     return "".join(parts)
-
-
-def build_settings_dict(
-    selected_model: str,
-    iterations: int,
-    patience: int,
-    use_cache: bool,
-    evaluator_model: Optional[str] = None,
-    adapter: str = DEFAULT_ADAPTER,
-    use_parallel_angles: bool = DEFAULT_PARALLEL_ANGLES,
-    enable_streaming: bool = DEFAULT_ENABLE_STREAMING,
-    use_compiled_voice: bool = DEFAULT_USE_COMPILED_VOICE,
-    platform_id: str = DEFAULT_PLATFORM_ID,
-    active_platforms: Optional[List[str]] = None,
-    persona_id: str = DEFAULT_PERSONA_ID,
-    language: str = DEFAULT_LANGUAGE,
-    free_models_only: bool = DEFAULT_FREE_MODELS_ONLY,
-    arabic_dialect: str = DEFAULT_ARABIC_DIALECT,
-    studio_mode: str = DEFAULT_STUDIO_MODE,
-    optimization_strategy: str = DEFAULT_OPTIMIZATION_STRATEGY,
-    active_workspace_id: str = DEFAULT_WORKSPACE_ID,
-    voice_strategy: str = DEFAULT_VOICE_STRATEGY,
-    register_pack_id: str = DEFAULT_REGISTER_PACK_ID,
-    warmth_level: str = DEFAULT_WARMTH_LEVEL,
-) -> Dict[str, Any]:
-    return {
-        "selected_model": selected_model,
-        "evaluator_model": evaluator_model or selected_model,
-        "iterations": iterations,
-        "patience": patience,
-        "use_cache": use_cache,
-        "adapter": adapter,
-        "use_parallel_angles": use_parallel_angles,
-        "enable_streaming": enable_streaming,
-        "use_compiled_voice": use_compiled_voice,
-        "platform_id": platform_id,
-        "active_platforms": active_platforms or list(DEFAULT_ACTIVE_PLATFORMS),
-        "persona_id": persona_id,
-        "language": language,
-        "free_models_only": free_models_only,
-        "arabic_dialect": arabic_dialect,
-        "studio_mode": studio_mode,
-        "optimization_strategy": optimization_strategy,
-        "active_workspace_id": active_workspace_id,
-        "voice_strategy": voice_strategy,
-        "register_pack_id": register_pack_id,
-        "warmth_level": warmth_level,
-    }
 
 
 def truncate_category_display(category: str, max_length: int = 30) -> str:

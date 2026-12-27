@@ -8,12 +8,7 @@ from typing import Dict, List, Optional, Tuple
 
 from post_optimizer.constants import AVAILABLE_MODELS, OPENROUTER_API_BASE
 from post_optimizer.models import ModelPricing, TokenUsage
-
-
-def is_free_model_id(model_id: str) -> bool:
-    """Return True if an OpenRouter model ID refers to a free-tier model."""
-    lower = (model_id or "").strip().lower()
-    return lower == "openrouter/openrouter/free" or lower.endswith(":free")
+from post_optimizer.shared.text import is_free_model_id  # noqa: F401
 
 
 def fetch_openrouter_catalog(

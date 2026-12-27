@@ -23,17 +23,12 @@ from post_optimizer.constants import (
     DEFAULT_ACTIVE_PLATFORMS,
     DEFAULT_ADAPTER,
     DEFAULT_ARABIC_DIALECT,
-    DEFAULT_OPTIMIZATION_STRATEGY,
     DEFAULT_PERSONA_ID,
     DEFAULT_REGISTER_PACK_ID,
-    DEFAULT_STUDIO_MODE,
-    DEFAULT_VOICE_STRATEGY,
-    DEFAULT_WARMTH_LEVEL,
     DEFAULT_WORKSPACE_ID,
     DEFAULT_WORKSPACE_NAME,
     MAX_HISTORY_ITEMS,
     MAX_OPTIMIZATION_HISTORY_ITEMS,
-    WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.helpers import normalize_categories
 from post_optimizer.lm_factory import get_available_adapters
@@ -47,9 +42,9 @@ from post_optimizer.models import (
     VoiceProfileRecord,
     Workspace,
 )
-from post_optimizer.openrouter import is_free_model_id
-from post_optimizer.platforms import ARABIC_DIALECT_PRESETS, PLATFORM_PROFILES
-from post_optimizer.storage import StorageError, get_default_settings
+from post_optimizer.platforms import PLATFORM_PROFILES
+from post_optimizer.shared.settings import normalize_settings
+from post_optimizer.storage import StorageError
 
 logger = logging.getLogger(__name__)
 
@@ -204,50 +199,11 @@ def _decode_output(raw: Optional[str]) -> Optional[Union[str, List[str]]]:
 
 
 def _normalize_settings_dict(raw: Dict[str, Any]) -> Dict[str, Any]:
-    merged = get_default_settings()
-    merged.update(raw)
-    valid_active = [
-        p for p in merged.get("active_platforms", []) if p in PLATFORM_PROFILES
-    ]
-    if not valid_active:
-        valid_active = list(DEFAULT_ACTIVE_PLATFORMS)
-    merged["active_platforms"] = valid_active
-    if merged.get("platform_id") not in valid_active:
-        merged["platform_id"] = valid_active[0]
-
-    valid_adapters = set(get_available_adapters().values())
-    if merged.get("adapter") not in valid_adapters:
-        merged["adapter"] = DEFAULT_ADAPTER
-
-    if merged.get("arabic_dialect") not in ARABIC_DIALECT_PRESETS:
-        merged["arabic_dialect"] = DEFAULT_ARABIC_DIALECT
-
-    if merged.get("warmth_level") not in ("", *WARMTH_LEVEL_ORDER):
-        merged["warmth_level"] = DEFAULT_WARMTH_LEVEL
-
-    if merged.get("studio_mode") not in ("creator", "lab"):
-        merged["studio_mode"] = DEFAULT_STUDIO_MODE
-
-    if merged.get("optimization_strategy") not in ("pairwise", "hill_climbing"):
-        merged["optimization_strategy"] = DEFAULT_OPTIMIZATION_STRATEGY
-
-    if merged.get("voice_strategy") not in (
-        "dynamic_few_shot",
-        "gepa",
-        "hybrid",
-    ):
-        merged["voice_strategy"] = DEFAULT_VOICE_STRATEGY
-
-    has_paid_model = not is_free_model_id(
-        str(merged.get("selected_model", ""))
-    ) or not is_free_model_id(str(merged.get("evaluator_model", "")))
-    if has_paid_model:
-        merged["free_models_only"] = False
-
-    if not merged.get("active_workspace_id"):
-        merged["active_workspace_id"] = DEFAULT_WORKSPACE_ID
-
-    return merged
+    return normalize_settings(
+        raw,
+        ensure_workspace_id=True,
+        valid_adapters=set(get_available_adapters().values()),
+    )
 
 
 class Database:
