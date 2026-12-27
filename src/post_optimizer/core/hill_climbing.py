@@ -71,7 +71,54 @@ def _is_fatal_api_error(exc: Exception) -> bool:
     return any(marker in msg for marker in _FATAL_ERROR_MARKERS)
 
 
-class HillClimbingOptimizer:
+class _BaseIterativeOptimizer:
+    """Shared LM-context, status emission, temperature scheduling, and evaluation usage helpers."""
+
+    evaluator: Any
+    generator_lm: dspy.LM
+    evaluator_lm: dspy.LM
+    adapter: Optional[Any]
+    run_seed: int
+    pricing_map: Optional[Dict[str, ModelPricing]]
+    on_status: Optional[Callable[[str], None]]
+
+    def _emit_status(self, message: str) -> None:
+        if self.on_status is not None:
+            self.on_status(message)
+
+    def _ctx(self, lm: dspy.LM):
+        if self.adapter is not None:
+            return dspy.context(lm=lm, adapter=self.adapter, track_usage=True)
+        return dspy.context(lm=lm, track_usage=True)
+
+    def _get_step_generator_lm(
+        self, iteration: int, patience_counter: int
+    ) -> Tuple[dspy.LM, float]:
+        temp = min(
+            GENERATOR_MAX_TEMPERATURE,
+            round(
+                GENERATOR_BASE_TEMPERATURE + patience_counter * GENERATOR_TEMP_STEP, 2
+            ),
+        )
+        rollout_id = self.run_seed * 10000 + iteration * 10
+        return self.generator_lm.copy(temperature=temp, rollout_id=rollout_id), temp
+
+    def _run_evaluated_call(
+        self, call_fn: Callable[[], EvaluationResult]
+    ) -> Tuple[EvaluationResult, TokenUsage]:
+        snap = snapshot_lm_history(self.evaluator_lm)
+        with self._ctx(self.evaluator_lm):
+            res = call_fn()
+        usage = collect_lm_history_usage(
+            snap,
+            self.evaluator_lm,
+            fallback_usage=self.evaluator.last_usage,
+            pricing_map=self.pricing_map,
+        )
+        return res, usage
+
+
+class HillClimbingOptimizer(_BaseIterativeOptimizer):
     """Platform-aware hill-climbing optimizer for single-post formats (X, LinkedIn, IG, FB)."""
 
     def __init__(
@@ -122,49 +169,21 @@ class HillClimbingOptimizer:
         self.warmth_level = warmth_level
         self.language = language
 
-    def _emit_status(self, message: str) -> None:
-        if self.on_status is not None:
-            self.on_status(message)
-
-    def _ctx(self, lm: dspy.LM):
-        if self.adapter is not None:
-            return dspy.context(lm=lm, adapter=self.adapter, track_usage=True)
-        return dspy.context(lm=lm, track_usage=True)
-
-    def _get_step_generator_lm(
-        self, iteration: int, patience_counter: int
-    ) -> Tuple[dspy.LM, float]:
-        temp = min(
-            GENERATOR_MAX_TEMPERATURE,
-            round(
-                GENERATOR_BASE_TEMPERATURE + patience_counter * GENERATOR_TEMP_STEP, 2
-            ),
-        )
-        rollout_id = self.run_seed * 10000 + iteration * 10
-        return self.generator_lm.copy(temperature=temp, rollout_id=rollout_id), temp
-
     def _evaluate(
         self,
         tweet_text: str,
         original_text: str,
         current_best_tweet: str,
     ) -> Tuple[EvaluationResult, TokenUsage]:
-        snap = snapshot_lm_history(self.evaluator_lm)
-        with self._ctx(self.evaluator_lm):
-            res = self.evaluator(
+        return self._run_evaluated_call(
+            lambda: self.evaluator(
                 tweet_text=tweet_text,
                 categories=self.categories,
                 original_text=original_text,
                 current_best_tweet=current_best_tweet,
                 platform_context=self.platform_context,
             )
-        usage = collect_lm_history_usage(
-            snap,
-            self.evaluator_lm,
-            fallback_usage=self.evaluator.last_usage,
-            pricing_map=self.pricing_map,
         )
-        return res, usage
 
     def optimize(self, initial_text: str) -> Iterator[OptimizationStepResult]:
         initial_text = initial_text.strip()
@@ -465,7 +484,7 @@ class HillClimbingOptimizer:
                 break
 
 
-class SurgicalThreadOptimizer:
+class SurgicalThreadOptimizer(_BaseIterativeOptimizer):
     """Surgical Hill-Climbing optimizer for multi-part formats (X Thread & Instagram Carousel)."""
 
     MAX_CONSECUTIVE_FAILS_PER_TWEET = 2
@@ -527,36 +546,14 @@ class SurgicalThreadOptimizer:
         self.warmth_level = warmth_level
         self.language = language
 
-    def _emit_status(self, message: str) -> None:
-        if self.on_status is not None:
-            self.on_status(message)
-
-    def _ctx(self, lm: dspy.LM):
-        if self.adapter is not None:
-            return dspy.context(lm=lm, adapter=self.adapter, track_usage=True)
-        return dspy.context(lm=lm, track_usage=True)
-
-    def _get_step_generator_lm(
-        self, iteration: int, patience_counter: int
-    ) -> Tuple[dspy.LM, float]:
-        temp = min(
-            GENERATOR_MAX_TEMPERATURE,
-            round(
-                GENERATOR_BASE_TEMPERATURE + patience_counter * GENERATOR_TEMP_STEP, 2
-            ),
-        )
-        rollout_id = self.run_seed * 10000 + iteration * 10
-        return self.generator_lm.copy(temperature=temp, rollout_id=rollout_id), temp
-
     def _evaluate(
         self,
         candidate_thread: List[str],
         original_text: str,
         current_best_thread: Optional[List[str]] = None,
     ) -> Tuple[EvaluationResult, TokenUsage]:
-        snap = snapshot_lm_history(self.evaluator_lm)
-        with self._ctx(self.evaluator_lm):
-            res = self.evaluator(
+        return self._run_evaluated_call(
+            lambda: self.evaluator(
                 candidate_thread=candidate_thread,
                 categories=self.categories,
                 original_text=original_text,
@@ -564,13 +561,7 @@ class SurgicalThreadOptimizer:
                 item_label=self.platform.item_label,
                 platform_context=self.platform_context,
             )
-        usage = collect_lm_history_usage(
-            snap,
-            self.evaluator_lm,
-            fallback_usage=self.evaluator.last_usage,
-            pricing_map=self.pricing_map,
         )
-        return res, usage
 
     def _select_target_index(
         self,
