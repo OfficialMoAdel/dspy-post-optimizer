@@ -10,8 +10,9 @@ import os
 from typing import Any, Dict, Optional
 
 import dspy
-from dotenv import dotenv_values, load_dotenv
+from dotenv import dotenv_values
 
+from post_optimizer.config.env import ensure_env_loaded
 from post_optimizer.constants import (
     AVAILABLE_ADAPTERS,
     DEFAULT_ADAPTER,
@@ -25,12 +26,6 @@ from post_optimizer.constants import (
     OPENROUTER_MAX_TOKENS,
 )
 
-_HAD_PROCESS_API_KEY = "OPENROUTER_API_KEY" in os.environ
-load_dotenv(ENV_FILE)
-if not _HAD_PROCESS_API_KEY:
-    # Keep live .env reloads authoritative unless OPENROUTER_API_KEY was supplied via process env
-    os.environ.pop("OPENROUTER_API_KEY", None)
-
 _ADAPTER_ATTR_MAP: Dict[str, str] = {
     "xml": "XMLAdapter",
     "json": "JSONAdapter",
@@ -40,6 +35,7 @@ _ADAPTER_ATTR_MAP: Dict[str, str] = {
 
 def get_openrouter_api_key() -> str:
     """Read OPENROUTER_API_KEY with process environment taking priority over .env (live reload)."""
+    ensure_env_loaded(ENV_FILE)
     env_key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
     if env_key:
         return env_key
@@ -99,6 +95,7 @@ def create_base_dspy_lm(
     api_key: Optional[str] = None,
 ) -> dspy.LM:
     """Create a fresh base dspy.LM instance configured for OpenRouter."""
+    ensure_env_loaded(ENV_FILE)
     key = api_key or get_openrouter_api_key()
     return dspy.LM(
         model=model_name,

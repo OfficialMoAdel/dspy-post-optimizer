@@ -168,10 +168,6 @@ def _fetch_catalog_and_pricing(
     return dict(models), dict(pricing_map)
 
 
-st.set_page_config(page_title=PAGE_TITLE, layout=PAGE_LAYOUT)
-render_custom_css()
-
-
 def initialize_session_state() -> None:
     ensure_database_migrated()
     settings = load_settings()
@@ -777,6 +773,8 @@ def render_sidebar_configuration() -> tuple:
 
 
 def main() -> None:
+    st.set_page_config(page_title=PAGE_TITLE, layout=PAGE_LAYOUT)
+    render_custom_css()
     initialize_session_state()
 
     (
