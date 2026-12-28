@@ -102,6 +102,7 @@ from post_optimizer.ui.cache import (
     get_cached_evaluator_lm,
 )
 from post_optimizer.ui.optimization_manager import OptimizationManager
+from post_optimizer.ui.runtime_config import StudioRuntimeConfig
 from post_optimizer.ui.session_state_manager import SessionStateManager
 from post_optimizer.ui.ui_components import (
     render_campaign_generator_tab,
@@ -290,7 +291,7 @@ def _switch_active_workspace(target_ws: Workspace) -> None:
     )
 
 
-def render_sidebar_configuration() -> tuple:
+def render_sidebar_configuration() -> StudioRuntimeConfig:
     with st.sidebar:
         is_lab = st.session_state.studio_mode == "lab"
         st.header("Studio setup" if not is_lab else "DSPy Lab setup")
@@ -747,28 +748,28 @@ def render_sidebar_configuration() -> tuple:
             if new_studio_mode != ("lab" if is_lab else "creator"):
                 st.rerun()
 
-    return (
-        active_workspace,
-        available_models,
-        pricing_map,
-        active_platform,
-        new_active,
-        get_persona_preset(new_persona_id),
-        new_language,
-        new_dialect,
-        new_register_pack_id,
-        new_warmth_level,
-        new_studio_mode,
-        new_strategy,
-        new_voice_strategy,
-        new_gen_model,
-        new_eval_model,
-        new_adapter,
-        use_parallel,
-        enable_streaming,
-        use_compiled_voice and profile_info.exists,
-        iterations,
-        patience,
+    return StudioRuntimeConfig(
+        active_workspace=active_workspace,
+        available_models=available_models,
+        pricing_map=pricing_map,
+        active_platform=active_platform,
+        active_platforms=new_active,
+        active_persona=get_persona_preset(new_persona_id),
+        output_language=new_language,
+        arabic_dialect=new_dialect,
+        register_pack_id=new_register_pack_id,
+        warmth_level=new_warmth_level,
+        studio_mode=new_studio_mode,
+        optimization_strategy=new_strategy,
+        voice_strategy=new_voice_strategy,
+        gen_model=new_gen_model,
+        eval_model=new_eval_model,
+        adapter_key=new_adapter,
+        use_parallel=use_parallel,
+        enable_streaming=enable_streaming,
+        active_compiled_voice=use_compiled_voice and profile_info.exists,
+        iterations=iterations,
+        patience=patience,
     )
 
 
@@ -777,29 +778,28 @@ def main() -> None:
     render_custom_css()
     initialize_session_state()
 
-    (
-        active_workspace,
-        available_models,
-        pricing_map,
-        active_platform,
-        active_platforms,
-        active_persona,
-        output_language,
-        arabic_dialect,
-        register_pack_id,
-        warmth_level,
-        studio_mode,
-        optimization_strategy,
-        voice_strategy,
-        gen_model,
-        eval_model,
-        adapter_key,
-        use_parallel,
-        enable_streaming,
-        active_compiled_voice,
-        iterations,
-        patience,
-    ) = render_sidebar_configuration()
+    cfg = render_sidebar_configuration()
+    active_workspace = cfg.active_workspace
+    available_models = cfg.available_models
+    pricing_map = cfg.pricing_map
+    active_platform = cfg.active_platform
+    active_platforms = cfg.active_platforms
+    active_persona = cfg.active_persona
+    output_language = cfg.output_language
+    arabic_dialect = cfg.arabic_dialect
+    register_pack_id = cfg.register_pack_id
+    warmth_level = cfg.warmth_level
+    studio_mode = cfg.studio_mode
+    optimization_strategy = cfg.optimization_strategy
+    voice_strategy = cfg.voice_strategy
+    gen_model = cfg.gen_model
+    eval_model = cfg.eval_model
+    adapter_key = cfg.adapter_key
+    use_parallel = cfg.use_parallel
+    enable_streaming = cfg.enable_streaming
+    active_compiled_voice = cfg.active_compiled_voice
+    iterations = cfg.iterations
+    patience = cfg.patience
 
     is_lab = studio_mode == "lab"
     ws_label = (
