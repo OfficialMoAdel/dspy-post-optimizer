@@ -22,7 +22,7 @@ from post_optimizer.models import (
 )
 
 
-def _cats(raw: List[Dict[str, object]]) -> List[CategoryConfig]:
+def _cats(raw: List[Dict[str, Any]]) -> List[CategoryConfig]:
     return [CategoryConfig(**item) for item in raw]
 
 

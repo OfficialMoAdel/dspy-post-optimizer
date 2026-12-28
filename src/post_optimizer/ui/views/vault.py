@@ -59,10 +59,13 @@ def render_fact_vault_tab(
 
     with col_form:
         st.markdown("#### Add brand fact or banned phrases")
-        category = st.selectbox(
-            "Category",
-            options=FACT_VAULT_CATEGORIES,
-            key=f"fv_category_{workspace.id}",
+        category = (
+            st.selectbox(
+                "Category",
+                options=FACT_VAULT_CATEGORIES,
+                key=f"fv_category_{workspace.id}",
+            )
+            or FACT_VAULT_CATEGORIES[0]
         )
         content = st.text_area(
             "Verified facts",

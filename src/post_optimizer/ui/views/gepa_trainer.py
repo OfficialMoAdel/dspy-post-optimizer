@@ -68,11 +68,14 @@ def render_gepa_trainer_tab(
     col_left, col_right = st.columns([2, 1])
 
     with col_left:
-        target_pid = st.selectbox(
-            "Target platform voice profile",
-            options=active_platforms,
-            format_func=lambda pid: get_platform_profile(pid).name,
-            key="gepa_target_platform_select",
+        target_pid = (
+            st.selectbox(
+                "Target platform voice profile",
+                options=active_platforms,
+                format_func=lambda pid: get_platform_profile(pid).name,
+                key="gepa_target_platform_select",
+            )
+            or active_platforms[0]
         )
         target_prof = get_platform_profile(target_pid)
         active_cats = st.session_state.platform_categories.get(
@@ -126,11 +129,14 @@ def render_gepa_trainer_tab(
             model_values.index(gen_model) if gen_model in model_values else 0
         )
 
-        refl_name = st.selectbox(
-            "Reflection LM",
-            options=model_names,
-            index=default_refl_idx,
-            key="gepa_reflection_model",
+        refl_name = (
+            st.selectbox(
+                "Reflection LM",
+                options=model_names,
+                index=default_refl_idx,
+                key="gepa_reflection_model",
+            )
+            or model_names[0]
         )
         reflection_model_id = available_models[refl_name]
 

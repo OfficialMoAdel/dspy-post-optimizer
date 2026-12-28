@@ -127,12 +127,12 @@ def cmd_glossary(
         return 0
 
     if args.glossary_action == "add":
-        variants = parse_banned_phrases_text(args.variants) if args.variants else []
+        variant_list = parse_banned_phrases_text(args.variants) if args.variants else []
         saved = add_glossary_fn(
             source=args.source,
             target=args.target,
             workspace_id=args.workspace,
-            variants=variants,
+            variants=variant_list,
             kind=args.kind,
             priority=args.priority,
         )

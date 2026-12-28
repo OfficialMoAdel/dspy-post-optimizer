@@ -10,7 +10,7 @@ Pure Python Voice Learning Engine (Phase 2.3 / v10 — zero Streamlit dependency
 import math
 import re
 from collections import Counter
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from post_optimizer.constants import (
     AUTO_VOICE_NUDGE_THRESHOLD,
@@ -151,13 +151,13 @@ def extract_winner_pairs(
     history_records: Sequence[OptimizationRecord],
     platform_id: str,
     include_ai_winners: bool = True,
-) -> List[Dict[str, object]]:
+) -> List[Dict[str, Any]]:
     """
     Extract clean training/retrieval pairs `(input_text, final_output)` for `platform_id`.
     Skips `weak` runs, prefers `human_final_output` over AI `best_output`, and sorts
     human-edited / high-engagement winners first.
     """
-    pairs: List[Dict[str, object]] = []
+    pairs: List[Dict[str, Any]] = []
     seen_inputs: set[str] = set()
 
     for rec in history_records:
@@ -238,7 +238,7 @@ def retrieve_dynamic_few_shot_winners(
     for item in candidates:
         item["is_seed"] = False
 
-    seed_items: List[Dict[str, object]] = []
+    seed_items: List[Dict[str, Any]] = []
     if register_pack and register_pack.seed_corpus:
         for pair in register_pack.seed_corpus:
             seed_items.append(
@@ -257,7 +257,7 @@ def retrieve_dynamic_few_shot_winners(
                 }
             )
 
-    all_pool: List[Dict[str, object]] = list(candidates) + seed_items
+    all_pool: List[Dict[str, Any]] = list(candidates) + seed_items
     if not all_pool:
         return []
 
@@ -266,7 +266,7 @@ def retrieve_dynamic_few_shot_winners(
             [
                 str(item["input_text"]),
                 str(item["output_text"]),
-                " ".join(str(t) for t in item.get("seed_tags", [])),  # type: ignore[union-attr]
+                " ".join(str(t) for t in item.get("seed_tags", [])),
             ]
         ).strip()
         for item in all_pool
@@ -274,7 +274,7 @@ def retrieve_dynamic_few_shot_winners(
     tfidf_scores = compute_tfidf_cosine_scores(query_text, docs)
     q_rtl = is_rtl_text(query_text)
 
-    scored: List[Tuple[float, Dict[str, object]]] = []
+    scored: List[Tuple[float, Dict[str, Any]]] = []
     for item, sim_score in zip(all_pool, tfidf_scores):
         cand_out = str(item["output_text"])
         lang_bonus = 0.10 if (is_rtl_text(cand_out) == q_rtl) else 0.0

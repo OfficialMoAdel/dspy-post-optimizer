@@ -67,11 +67,14 @@ def render_cascade_section(
         default_lang_idx = (
             lang_values.index(sidebar_lang) if sidebar_lang in lang_values else 0
         )
-        lang_choice = st.selectbox(
-            "Cascade language",
-            options=lang_labels,
-            index=default_lang_idx,
-            key=f"cascade_language_select_{sidebar_lang}",
+        lang_choice = (
+            st.selectbox(
+                "Cascade language",
+                options=lang_labels,
+                index=default_lang_idx,
+                key=f"cascade_language_select_{sidebar_lang}",
+            )
+            or lang_labels[0]
         )
         cascade_lang = LANGUAGE_OPTIONS[lang_choice]
     with col_btn:

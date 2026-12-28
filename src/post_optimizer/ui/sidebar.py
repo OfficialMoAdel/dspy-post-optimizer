@@ -63,12 +63,15 @@ def render_sidebar_configuration(deps: UiRuntimeDeps) -> StudioRuntimeConfig:
             st.session_state.active_workspace_id = current_ws_id
 
         ws_ids = list(ws_by_id.keys())
-        selected_ws_id = st.selectbox(
-            "Workspace",
-            options=ws_ids,
-            index=ws_ids.index(current_ws_id),
-            format_func=lambda wid: ws_by_id[wid].name,
-            key="workspace_switcher_select",
+        selected_ws_id = (
+            st.selectbox(
+                "Workspace",
+                options=ws_ids,
+                index=ws_ids.index(current_ws_id),
+                format_func=lambda wid: ws_by_id[wid].name,
+                key="workspace_switcher_select",
+            )
+            or current_ws_id
         )
         if selected_ws_id != current_ws_id:
             deps.switch_active_workspace(ws_by_id[selected_ws_id])
@@ -171,20 +174,26 @@ def render_sidebar_configuration(deps: UiRuntimeDeps) -> StudioRuntimeConfig:
                 )
 
         persona_ids = list(PERSONA_PRESETS.keys())
-        new_persona_id = st.selectbox(
-            "Voice & goal preset",
-            options=persona_ids,
-            index=persona_ids.index(st.session_state.persona_id)
-            if st.session_state.persona_id in persona_ids
-            else 0,
-            format_func=lambda pid: PERSONA_PRESETS[pid].label,
+        new_persona_id = (
+            st.selectbox(
+                "Voice & goal preset",
+                options=persona_ids,
+                index=persona_ids.index(st.session_state.persona_id)
+                if st.session_state.persona_id in persona_ids
+                else 0,
+                format_func=lambda pid: PERSONA_PRESETS[pid].label,
+            )
+            or persona_ids[0]
         )
 
         lang_labels = list(LANGUAGE_OPTIONS.keys())
-        lang_choice = st.selectbox(
-            "Output language",
-            options=lang_labels,
-            index=_safe_index(st.session_state.language, LANGUAGE_OPTIONS),
+        lang_choice = (
+            st.selectbox(
+                "Output language",
+                options=lang_labels,
+                index=_safe_index(st.session_state.language, LANGUAGE_OPTIONS),
+            )
+            or lang_labels[0]
         )
         new_language = LANGUAGE_OPTIONS[lang_choice]
 
@@ -227,15 +236,18 @@ def render_sidebar_configuration(deps: UiRuntimeDeps) -> StudioRuntimeConfig:
             prev_pack_id = str(
                 st.session_state.get("register_pack_id", DEFAULT_REGISTER_PACK_ID) or ""
             )
-            new_register_pack_id = st.selectbox(
-                "Arabic Register Pack",
-                options=pack_ids,
-                index=pack_ids.index(new_register_pack_id)
-                if new_register_pack_id in pack_ids
-                else 0,
-                format_func=lambda pid: pack_map[pid],
-                key="register_pack_select",
-                help="Pluggable Arabic voice pack (Seed Corpus + Preferred Glossary + Platform Tone Shift).",
+            new_register_pack_id = (
+                st.selectbox(
+                    "Arabic Register Pack",
+                    options=pack_ids,
+                    index=pack_ids.index(new_register_pack_id)
+                    if new_register_pack_id in pack_ids
+                    else 0,
+                    format_func=lambda pid: pack_map[pid],
+                    key="register_pack_select",
+                    help="Pluggable Arabic voice pack (Seed Corpus + Preferred Glossary + Platform Tone Shift).",
+                )
+                or ""
             )
             warmth_options = ["", *WARMTH_LEVEL_ORDER]
             if new_register_pack_id != prev_pack_id and new_register_pack_id:
@@ -291,19 +303,25 @@ def render_sidebar_configuration(deps: UiRuntimeDeps) -> StudioRuntimeConfig:
                 "🔬 Hill-Climbing Loop (Iterative)": "hill_climbing",
             }
             strategy_labels = list(strategy_options.keys())
-            strategy_choice = st.selectbox(
-                "Single-post engine",
-                options=strategy_labels,
-                index=_safe_index(st.session_state.optimization_strategy, strategy_options),
+            strategy_choice = (
+                st.selectbox(
+                    "Single-post engine",
+                    options=strategy_labels,
+                    index=_safe_index(st.session_state.optimization_strategy, strategy_options),
+                )
+                or strategy_labels[0]
             )
             new_strategy = strategy_options[strategy_choice]
 
             voice_labels = list(VOICE_STRATEGIES.keys())
-            voice_choice = st.selectbox(
-                "Voice learning strategy",
-                options=voice_labels,
-                index=_safe_index(new_voice_strategy, VOICE_STRATEGIES),
-                help="Dynamic Few-Shot retrieves top human-edited winners at $0 compile cost (default).",
+            voice_choice = (
+                st.selectbox(
+                    "Voice learning strategy",
+                    options=voice_labels,
+                    index=_safe_index(new_voice_strategy, VOICE_STRATEGIES),
+                    help="Dynamic Few-Shot retrieves top human-edited winners at $0 compile cost (default).",
+                )
+                or voice_labels[0]
             )
             new_voice_strategy = VOICE_STRATEGIES[voice_choice]
 
@@ -334,25 +352,34 @@ def render_sidebar_configuration(deps: UiRuntimeDeps) -> StudioRuntimeConfig:
             st.caption(f"Loaded {len(available_models)} OpenRouter models.")
 
             model_names = list(available_models.keys())
-            gen_name = st.selectbox(
-                "Generator model",
-                options=model_names,
-                index=_safe_index(st.session_state.selected_model, available_models),
+            gen_name = (
+                st.selectbox(
+                    "Generator model",
+                    options=model_names,
+                    index=_safe_index(st.session_state.selected_model, available_models),
+                )
+                or model_names[0]
             )
-            eval_name = st.selectbox(
-                "Evaluator model (temp 0.0)",
-                options=model_names,
-                index=_safe_index(st.session_state.evaluator_model, available_models),
+            eval_name = (
+                st.selectbox(
+                    "Evaluator model (temp 0.0)",
+                    options=model_names,
+                    index=_safe_index(st.session_state.evaluator_model, available_models),
+                )
+                or model_names[0]
             )
             new_gen_model = available_models[gen_name]
             new_eval_model = available_models[eval_name]
 
             available_adapters = get_available_adapters()
             adapter_names = list(available_adapters.keys())
-            adapter_label = st.selectbox(
-                "DSPy adapter",
-                options=adapter_names,
-                index=_safe_index(st.session_state.adapter, available_adapters),
+            adapter_label = (
+                st.selectbox(
+                    "DSPy adapter",
+                    options=adapter_names,
+                    index=_safe_index(st.session_state.adapter, available_adapters),
+                )
+                or adapter_names[0]
             )
             new_adapter = available_adapters[adapter_label]
 

@@ -68,12 +68,15 @@ def render_campaign_generator_tab(
             if default_platform_id in active_platforms
             else 0
         )
-        selected_pid = st.selectbox(
-            "Target platform",
-            options=active_platforms,
-            index=plat_idx,
-            format_func=lambda pid: get_platform_profile(pid).name,
-            key="campaign_platform_select",
+        selected_pid = (
+            st.selectbox(
+                "Target platform",
+                options=active_platforms,
+                index=plat_idx,
+                format_func=lambda pid: get_platform_profile(pid).name,
+                key="campaign_platform_select",
+            )
+            or default_platform_id
         )
     with c_angles:
         all_angle_ids = list(CAMPAIGN_ANGLE_PRESETS.keys())

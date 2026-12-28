@@ -1,5 +1,7 @@
 """Semantic UI theme colors and layout constants (zero Streamlit import)."""
 
+from typing import Literal
+
 # Semantic UI Theme Colors (Light & Dark harmonious)
 COLOR_PRIMARY = "#2563EB"
 COLOR_BACKGROUND_DARK = "var(--secondary-background-color)"
@@ -9,7 +11,7 @@ COLOR_NEUTRAL = "var(--text-color)"
 
 # UI Configuration
 PAGE_TITLE = "Content Studio — DSPy Social Optimizer v13"
-PAGE_LAYOUT = "wide"
+PAGE_LAYOUT: Literal["centered", "wide"] = "wide"
 HISTORY_RECENT_INDICATOR = "🕐 "
 HISTORY_RECENT_COUNT = 3
 HISTORY_TRUNCATE_LENGTH = 75

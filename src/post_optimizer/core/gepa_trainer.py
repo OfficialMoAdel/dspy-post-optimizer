@@ -13,7 +13,7 @@ Key upgrades:
 import os
 import re
 from datetime import datetime
-from typing import Any, List, Optional, Sequence, Tuple, Union
+from typing import Any, List, Literal, Optional, Sequence, Tuple, Union
 
 import dspy
 
@@ -507,7 +507,7 @@ def build_gepa_dataset(
                     f"{concept[: max(40, per_item_max - 40)]}"
                 )[:per_item_max]
 
-            role = (
+            role: Literal["hook", "body", "transition", "payoff"] = (
                 "hook"
                 if target_idx == 0
                 else ("payoff" if target_idx == len(final_parts) - 1 else "body")

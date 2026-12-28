@@ -144,7 +144,9 @@ def render_preview_workspace(
             horizontal=True,
             key="angle_switcher_radio",
         )
-        picked_idx = angle_labels.index(picked_label)
+        picked_idx = (
+            angle_labels.index(picked_label) if picked_label is not None else safe_idx
+        )
         if picked_idx != safe_idx:
             switched_angle_idx = picked_idx
 

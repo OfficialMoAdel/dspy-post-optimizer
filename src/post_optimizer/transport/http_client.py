@@ -6,7 +6,7 @@ and hop-validated redirect following.
 
 import ipaddress
 import socket
-from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
+from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple, Union
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -42,7 +42,9 @@ class HttpFetcher(Protocol):
     ) -> Tuple[int, str, Dict[str, str]]: ...
 
 
-def _is_disallowed_ip(ip_obj: ipaddress._BaseAddress) -> bool:
+def _is_disallowed_ip(
+    ip_obj: Union[ipaddress.IPv4Address, ipaddress.IPv6Address],
+) -> bool:
     return bool(
         ip_obj.is_private
         or ip_obj.is_loopback

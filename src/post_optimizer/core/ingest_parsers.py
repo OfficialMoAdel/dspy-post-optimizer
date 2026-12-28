@@ -279,7 +279,7 @@ def _unescape_pdf_string(raw_bytes: bytes) -> str:
                 out.append(escape_map[nxt])
                 i += 2
                 continue
-            oct_digits = []
+            oct_digits: List[str] = []
             j = i + 1
             while j < n and len(oct_digits) < 3 and 48 <= raw_bytes[j] <= 55:
                 oct_digits.append(chr(raw_bytes[j]))

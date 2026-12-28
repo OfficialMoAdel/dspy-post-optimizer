@@ -8,6 +8,7 @@ from typing import Any, List, Optional, Sequence, Tuple, Union
 import dspy
 
 from post_optimizer.constants import DEFAULT_ARABIC_DIALECT
+from post_optimizer.core.prompt_formatting import build_platform_context_note
 from post_optimizer.core.repair import repair_multi_draft, repair_single_draft
 from post_optimizer.core.validators import PostValidator
 from post_optimizer.helpers import (
@@ -27,7 +28,7 @@ from post_optimizer.models import (
     TokenUsage,
     ValidationResult,
 )
-from post_optimizer.platforms import build_platform_context_note, get_platform_profile
+from post_optimizer.platforms import get_platform_profile
 
 
 class SinglePlatformRepurpose(dspy.Signature):
