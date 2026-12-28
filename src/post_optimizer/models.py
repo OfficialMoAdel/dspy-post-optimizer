@@ -360,6 +360,24 @@ class OptimizationStepResult(BaseModel):
     error: Optional[str] = None
 
 
+class OptimizationOutcome(BaseModel):
+    """Unified execution outcome returned by every `ContentOptimizer` implementation (LSP)."""
+
+    best_content: Union[str, List[str]] = ""
+    evaluation: Optional[EvaluationResult] = None
+    scores_history: List[EvaluationResult] = Field(default_factory=list)
+    iterations_run: int = 0
+    usage: TokenUsage = Field(default_factory=TokenUsage)
+    candidates: List[Dict[str, str]] = Field(default_factory=list)
+    winner_index: int = 0
+    matchups: List[PairwiseMatchup] = Field(default_factory=list)
+    generator_inputs: Dict[str, Any] = Field(default_factory=dict)
+    evaluator_inputs: Dict[str, Any] = Field(default_factory=dict)
+    early_stopped: bool = False
+    error_count: int = 0
+    last_error: str = ""
+
+
 class OptimizationRecord(BaseModel):
     """Persisted record of a completed optimization run (SQLite + legacy JSON compatible)."""
 

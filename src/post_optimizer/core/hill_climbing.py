@@ -28,6 +28,7 @@ from post_optimizer.core.dspy_modules import (
     TweetEvaluatorModule,
     TweetGeneratorModule,
 )
+from post_optimizer.core.optimizer_contract import execute_iterative_steps
 from post_optimizer.helpers import (
     collect_lm_history_usage,
     extract_weakest_critique,
@@ -44,6 +45,7 @@ from post_optimizer.models import (
     EvaluationResult,
     FailedAttempt,
     ModelPricing,
+    OptimizationOutcome,
     OptimizationStepResult,
     PlatformProfile,
     RegisterPack,
@@ -79,8 +81,42 @@ class _BaseIterativeOptimizer:
     evaluator_lm: dspy.LM
     adapter: Optional[Any]
     run_seed: int
+    patience: int
     pricing_map: Optional[Dict[str, ModelPricing]]
     on_status: Optional[Callable[[str], None]]
+    on_stream_chunk: Optional[Callable[[str], None]]
+
+    def optimize(self, initial_text: str) -> Iterator[OptimizationStepResult]:
+        raise NotImplementedError
+
+    def execute(
+        self,
+        input_text: str,
+        *,
+        on_step: Optional[Callable[[OptimizationStepResult], None]] = None,
+        on_status: Optional[Callable[[str], None]] = None,
+        on_token: Optional[Callable[[str], None]] = None,
+        should_stop: Optional[Callable[[], bool]] = None,
+    ) -> OptimizationOutcome:
+        """Unified `ContentOptimizer.execute()` consuming `self.optimize()`."""
+        prev_status = self.on_status
+        prev_stream = self.on_stream_chunk
+        if on_status is not None:
+            self.on_status = on_status
+        if on_token is not None:
+            self.on_stream_chunk = on_token
+        try:
+            return execute_iterative_steps(
+                self.optimize(input_text),
+                patience=self.patience,
+                on_step=on_step,
+                should_stop=should_stop,
+            )
+        finally:
+            if on_status is not None:
+                self.on_status = prev_status
+            if on_token is not None:
+                self.on_stream_chunk = prev_stream
 
     def _emit_status(self, message: str) -> None:
         if self.on_status is not None:

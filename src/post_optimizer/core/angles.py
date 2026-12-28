@@ -16,6 +16,7 @@ from post_optimizer.constants import (
     TWEET_MAX_LENGTH,
 )
 from post_optimizer.core.evaluator import TweetEvaluatorModule
+from post_optimizer.core.optimizer_contract import outcome_from_pairwise_result
 from post_optimizer.core.validators import PostValidator, repair_lm_context
 from post_optimizer.helpers import (
     clean_tweet_text,
@@ -32,6 +33,8 @@ from post_optimizer.helpers import (
 from post_optimizer.models import (
     CategoryConfig,
     ModelPricing,
+    OptimizationOutcome,
+    OptimizationStepResult,
     PairwiseMatchup,
     PairwiseRunResult,
     PlatformProfile,
@@ -608,3 +611,24 @@ class PairwiseTournamentOptimizer:
                 "matchups": [m.model_dump() for m in matchups],
             },
         )
+
+    def execute(
+        self,
+        input_text: str,
+        *,
+        on_step: Optional[Callable[[OptimizationStepResult], None]] = None,
+        on_status: Optional[Callable[[str], None]] = None,
+        on_token: Optional[Callable[[str], None]] = None,
+        should_stop: Optional[Callable[[], bool]] = None,
+    ) -> OptimizationOutcome:
+        """Unified `ContentOptimizer.execute()` delegating to `self.run()`."""
+        _ = on_step, on_token, should_stop
+        prev_status = self.on_status
+        if on_status is not None:
+            self.on_status = on_status
+        try:
+            res = self.run(input_text)
+        finally:
+            if on_status is not None:
+                self.on_status = prev_status
+        return outcome_from_pairwise_result(res)
