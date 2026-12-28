@@ -40,7 +40,9 @@ from post_optimizer.models import (
     TokenUsage,
     Workspace,
 )
-from post_optimizer.platforms import get_platform_profile
+from post_optimizer.ui.state.composer_state import ComposerStateController
+from post_optimizer.ui.state.run_state import RunStateController
+from post_optimizer.ui.state.workspace_state import WorkspaceStateController
 
 
 class SessionStateManager:
@@ -180,6 +182,18 @@ class SessionStateManager:
                 st.session_state[key] = copy.deepcopy(default_value)
 
     @classmethod
+    def workspace(cls) -> WorkspaceStateController:
+        return WorkspaceStateController(st.session_state)
+
+    @classmethod
+    def run(cls) -> RunStateController:
+        return RunStateController(st.session_state)
+
+    @classmethod
+    def composer(cls) -> ComposerStateController:
+        return ComposerStateController(st.session_state)
+
+    @classmethod
     def apply_workspace_switch(
         cls,
         workspace: Workspace,
@@ -190,55 +204,19 @@ class SessionStateManager:
         glossary_entries: List[GlossaryEntry] | None = None,
     ) -> None:
         """Swap isolated workspace state cleanly when switching brands/clients."""
-        active_plats = list(workspace.active_platforms or DEFAULT_ACTIVE_PLATFORMS)
-        current_pid = st.session_state.get("platform_id", DEFAULT_PLATFORM_ID)
-        next_pid = current_pid if current_pid in active_plats else active_plats[0]
-
-        st.session_state.active_workspace_id = workspace.id
-        st.session_state.active_platforms = active_plats
-        st.session_state.platform_id = next_pid
-        st.session_state.persona_id = workspace.default_persona
-        st.session_state.arabic_dialect = workspace.default_dialect
-        st.session_state.register_pack_id = workspace.default_register_pack
-        st.session_state.warmth_level = DEFAULT_WARMTH_LEVEL
-        st.session_state["warmth_register_dial_slider"] = DEFAULT_WARMTH_LEVEL
-        st.session_state.platform_categories = copy.deepcopy(platform_categories)
-        st.session_state.input_history = list(input_history)
-        st.session_state.optimization_history = list(optimization_history)
-        st.session_state.fact_vault_entries = list(fact_vault_entries)
-        st.session_state.glossary_entries = list(glossary_entries or [])
-        st.session_state.last_ingest_result = None
-        st.session_state.campaign_plan = None
+        cls.workspace().switch_workspace(
+            workspace,
+            platform_categories=platform_categories,
+            input_history=input_history,
+            optimization_history=optimization_history,
+            fact_vault_entries=fact_vault_entries,
+            glossary_entries=glossary_entries,
+        )
         cls.reset_optimization_state()
 
     @classmethod
     def reset_optimization_state(cls) -> None:
-        prof = get_platform_profile(
-            st.session_state.get("platform_id", DEFAULT_PLATFORM_ID)
-        )
-        st.session_state.best_content = [] if prof.kind == "multi" else ""
-        st.session_state.candidate_content = [] if prof.kind == "multi" else ""
-        st.session_state.best_score = 0.0
-        st.session_state.iteration_count = 0
-        st.session_state.scores_history = []
-        st.session_state.no_improvement_count = 0
-        st.session_state.target_tweet_index = None
-        st.session_state.run_token_usage = TokenUsage()
-        st.session_state.parallel_candidates = []
-        st.session_state.selected_angle_index = 0
-        st.session_state.pairwise_matchups = []
-        st.session_state.route_recommendation = None
-        st.session_state.cascade_drafts = []
-        st.session_state.cascade_usage = TokenUsage()
-        st.session_state.current_run_id = None
-        st.session_state.generator_inputs = {}
-        st.session_state.evaluator_inputs = {}
-        st.session_state.editing_anchor = False
-        st.session_state.show_copy_box = False
-        st.session_state.completion_message = ""
-        st.session_state.last_error = ""
-        st.session_state.steer_notice = ""
-        st.session_state.stop_requested = False
+        cls.run().reset_run()
 
     @classmethod
     def get(cls, key: str, default: Any = None) -> Any:
