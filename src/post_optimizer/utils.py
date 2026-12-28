@@ -106,6 +106,13 @@ def get_database() -> Database:
     return Database(db_path=db_path)
 
 
+def get_container():
+    """Return the active `AppContainer` Composition Root for the resolved DB context."""
+    from post_optimizer.config.container import build_default_container
+
+    return build_default_container()
+
+
 def get_dspy_lm(
     model_name: str,
     temperature: float = GENERATOR_BASE_TEMPERATURE,
