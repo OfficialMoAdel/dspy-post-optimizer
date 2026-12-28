@@ -823,7 +823,7 @@ class PersonalDialectExtractorModule(dspy.Module):
         return pack, meta
 
 
-def extract_and_save_personal_pack(
+def extract_personal_pack(
     *,
     pack_name: str,
     samples_or_raw_text: Any,
@@ -832,12 +832,11 @@ def extract_and_save_personal_pack(
     use_ai: bool = False,
     lm: Optional[dspy.LM] = None,
     adapter: Optional[Any] = None,
-    custom_dir: Optional[str] = None,
     extractor_module: Optional[PersonalDialectExtractorModule] = None,
-) -> PersonalPackExtractionResult:
+) -> Tuple[RegisterPack, Dict[str, Any], TokenUsage]:
     """
-    High-level entry point: parse 3–10 samples, extract a Personal Dialect Pack (heuristic `$0`
-    or DSPy LLM-enriched), validate against `RegisterPack`, and save atomically to disk.
+    Pure Personal Dialect Pack extraction (zero disk writes):
+    parse 3–10 samples and extract a validated `RegisterPack` plus metadata and token usage.
     """
     if isinstance(samples_or_raw_text, str):
         samples = parse_sample_posts(samples_or_raw_text)
@@ -870,6 +869,34 @@ def extract_and_save_personal_pack(
         )
         usage = mod.last_usage
 
+    return pack, meta, usage
+
+
+def extract_and_save_personal_pack(
+    *,
+    pack_name: str,
+    samples_or_raw_text: Any,
+    pack_id: Optional[str] = None,
+    default_platform_id: Optional[str] = None,
+    use_ai: bool = False,
+    lm: Optional[dspy.LM] = None,
+    adapter: Optional[Any] = None,
+    custom_dir: Optional[str] = None,
+    extractor_module: Optional[PersonalDialectExtractorModule] = None,
+) -> PersonalPackExtractionResult:
+    """
+    High-level compatibility entry point: extract a Personal Dialect Pack and persist it to disk.
+    """
+    pack, meta, usage = extract_personal_pack(
+        pack_name=pack_name,
+        samples_or_raw_text=samples_or_raw_text,
+        pack_id=pack_id,
+        default_platform_id=default_platform_id,
+        use_ai=use_ai,
+        lm=lm,
+        adapter=adapter,
+        extractor_module=extractor_module,
+    )
     saved_path = save_custom_register_pack(pack, custom_dir=custom_dir)
     return PersonalPackExtractionResult(
         pack=pack,

@@ -10,13 +10,17 @@ from post_optimizer.repositories.protocols import (
     VoiceProfileRepository,
     WorkspaceRepository,
 )
+from post_optimizer.repositories.register_pack_store import RegisterPackStore
+from post_optimizer.repositories.voice_artifact_store import VoiceArtifactStore
 
 __all__ = [
     "ExportRepository",
     "KnowledgeRepository",
+    "RegisterPackStore",
     "RunRepository",
     "SettingsRubricRepository",
     "StorageError",
+    "VoiceArtifactStore",
     "VoiceProfileRepository",
     "WorkspaceRepository",
     "atomic_write_json",

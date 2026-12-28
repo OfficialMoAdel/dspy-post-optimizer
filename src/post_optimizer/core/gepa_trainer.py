@@ -10,11 +10,9 @@ Key upgrades:
 - Fixes multi-part dataset construction (pairs real AI->human edits without leaking gold target_tweet)
 """
 
-import json
 import os
 import re
 from datetime import datetime
-from pathlib import Path
 from typing import Any, List, Optional, Sequence, Tuple, Union
 
 import dspy
@@ -26,7 +24,6 @@ from post_optimizer.constants import (
     MIN_SCORE,
     OUTCOME_TAG_HIGH,
     OUTCOME_TAG_WEAK,
-    PROFILE_FILENAMES,
 )
 from post_optimizer.core.dspy_modules import (
     PostValidator,
@@ -58,6 +55,18 @@ from post_optimizer.models import (
     TokenUsage,
 )
 from post_optimizer.platforms import get_platform_profile
+from post_optimizer.repositories.voice_artifact_store import (
+    delete_profile_files,
+    read_json_dict,
+    validate_workspace_id_for_path,
+    write_json_dict,
+)
+from post_optimizer.repositories.voice_artifact_store import (
+    get_meta_path as _store_get_meta_path,
+)
+from post_optimizer.repositories.voice_artifact_store import (
+    get_profile_path as _store_get_profile_path,
+)
 
 # Patterns that lock a compiled voice profile into a specific language/platform/persona
 _SESSION_CONFLICT_LINE_PATTERNS = [
@@ -161,65 +170,42 @@ def is_gepa_available() -> Tuple[bool, str]:
         return False, "Package `gepa` is not installed yet. Run: `pip install gepa`"
 
 
-_SAFE_WORKSPACE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-
-
 def _validate_workspace_id_for_path(workspace_id: str) -> str:
-    ws = (workspace_id or DEFAULT_WORKSPACE_ID).strip() or DEFAULT_WORKSPACE_ID
-    if not _SAFE_WORKSPACE_ID_RE.match(ws):
-        raise ValueError(
-            f"Invalid workspace_id '{workspace_id}' for voice profile path. "
-            "Use 1–64 alphanumeric, '_' or '-' characters."
-        )
-    return ws
+    return validate_workspace_id_for_path(workspace_id)
 
 
 def get_profile_path(
     platform_id: str,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
 ) -> str:
-    base_dir = Path(COMPILED_PROFILES_DIR).resolve()
-    base_dir.mkdir(parents=True, exist_ok=True)
-    prof = get_platform_profile(platform_id)
-    fname = PROFILE_FILENAMES.get(prof.id, f"{prof.id}_voice.json")
-    ws = _validate_workspace_id_for_path(workspace_id)
-    if ws != DEFAULT_WORKSPACE_ID:
-        fname = f"{ws}__{fname}"
-    target = (base_dir / fname).resolve()
-    if base_dir not in target.parents:
-        raise ValueError(f"Unsafe compiled profile path for workspace '{ws}'.")
-    return str(target)
+    return _store_get_profile_path(
+        platform_id, workspace_id=workspace_id, base_dir=COMPILED_PROFILES_DIR
+    )
 
 
 def _get_meta_path(
     platform_id: str,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
 ) -> str:
-    return str(
-        Path(get_profile_path(platform_id, workspace_id=workspace_id)).with_suffix(
-            ".meta.json"
-        )
+    return _store_get_meta_path(
+        platform_id, workspace_id=workspace_id, base_dir=COMPILED_PROFILES_DIR
     )
 
 
 def _extract_instructions_from_saved_json(path: str) -> str:
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if not isinstance(data, dict):
-            return ""
-        chunks: List[str] = []
-        for key, val in data.items():
-            if isinstance(val, dict):
-                sig = val.get("signature") or {}
-                instr = sig.get("instructions") or val.get("instructions")
-                if isinstance(instr, str) and instr.strip():
-                    cleaned = sanitize_compiled_voice_instructions(instr)
-                    if cleaned:
-                        chunks.append(f"[{key}]\n{cleaned}")
-        return "\n\n".join(chunks)
-    except Exception:
+    data = read_json_dict(path)
+    if data is None:
         return ""
+    chunks: List[str] = []
+    for key, val in data.items():
+        if isinstance(val, dict):
+            sig = val.get("signature") or {}
+            instr = sig.get("instructions") or val.get("instructions")
+            if isinstance(instr, str) and instr.strip():
+                cleaned = sanitize_compiled_voice_instructions(instr)
+                if cleaned:
+                    chunks.append(f"[{key}]\n{cleaned}")
+    return "\n\n".join(chunks)
 
 
 def get_compiled_voice_instructions(
@@ -229,25 +215,19 @@ def get_compiled_voice_instructions(
     """Read and sanitize the learned voice instructions for `(workspace_id, platform_id)`."""
     prof = get_platform_profile(platform_id)
     path = get_profile_path(prof.id, workspace_id=workspace_id)
-    if not os.path.exists(path):
+    data = read_json_dict(path)
+    if data is None:
         return ""
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if not isinstance(data, dict):
-            return ""
-        parts: List[str] = []
-        for val in data.values():
-            if isinstance(val, dict):
-                sig = val.get("signature") or {}
-                instr = sig.get("instructions") or val.get("instructions")
-                if isinstance(instr, str) and instr.strip():
-                    cleaned = sanitize_compiled_voice_instructions(instr)
-                    if cleaned:
-                        parts.append(cleaned)
-        return "\n\n".join(parts).strip()
-    except Exception:
-        return ""
+    parts: List[str] = []
+    for val in data.values():
+        if isinstance(val, dict):
+            sig = val.get("signature") or {}
+            instr = sig.get("instructions") or val.get("instructions")
+            if isinstance(instr, str) and instr.strip():
+                cleaned = sanitize_compiled_voice_instructions(instr)
+                if cleaned:
+                    parts.append(cleaned)
+    return "\n\n".join(parts).strip()
 
 
 def get_profile_info(
@@ -262,10 +242,9 @@ def get_profile_info(
         return info
 
     meta_path = _get_meta_path(prof.id, workspace_id=workspace_id)
-    if os.path.exists(meta_path):
+    meta = read_json_dict(meta_path)
+    if meta is not None:
         try:
-            with open(meta_path, "r", encoding="utf-8") as f:
-                meta = json.load(f)
             info.saved_at = str(meta.get("saved_at", ""))
             info.num_examples = int(meta.get("num_examples", 0))
             info.val_examples = int(meta.get("val_examples", 0))
@@ -293,16 +272,15 @@ def delete_compiled_profile(
     *,
     sync_db: bool = True,
 ) -> bool:
+    """
+    Compatibility wrapper (Expand phase): deletes compiled profile artifacts from disk via
+    `repositories.voice_artifact_store` and, when `sync_db=True`, cleans matching SQLite rows.
+    """
     prof = get_platform_profile(platform_id)
     ws = _validate_workspace_id_for_path(workspace_id)
-    removed = False
-    for p in (
-        get_profile_path(prof.id, workspace_id=ws),
-        _get_meta_path(prof.id, workspace_id=ws),
-    ):
-        if os.path.exists(p):
-            os.remove(p)
-            removed = True
+    removed = delete_profile_files(
+        prof.id, workspace_id=ws, base_dir=COMPILED_PROFILES_DIR
+    )
 
     if sync_db:
         try:
@@ -740,31 +718,29 @@ def create_gepa_feedback_metric(
 
 def _sanitize_saved_profile_json(path: str) -> None:
     """Clean any session-conflicting directives inside the compiled DSPy JSON artifact on disk."""
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if not isinstance(data, dict):
-            return
-        modified = False
-        for val in data.values():
-            if not isinstance(val, dict):
-                continue
-            sig = val.get("signature")
-            if isinstance(sig, dict) and isinstance(sig.get("instructions"), str):
-                cleaned = sanitize_compiled_voice_instructions(sig["instructions"])
-                if cleaned != sig["instructions"]:
-                    sig["instructions"] = cleaned
-                    modified = True
-            elif isinstance(val.get("instructions"), str):
-                cleaned = sanitize_compiled_voice_instructions(val["instructions"])
-                if cleaned != val["instructions"]:
-                    val["instructions"] = cleaned
-                    modified = True
-        if modified:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
-    except Exception:
-        pass
+    data = read_json_dict(path)
+    if data is None:
+        return
+    modified = False
+    for val in data.values():
+        if not isinstance(val, dict):
+            continue
+        sig = val.get("signature")
+        if isinstance(sig, dict) and isinstance(sig.get("instructions"), str):
+            cleaned = sanitize_compiled_voice_instructions(sig["instructions"])
+            if cleaned != sig["instructions"]:
+                sig["instructions"] = cleaned
+                modified = True
+        elif isinstance(val.get("instructions"), str):
+            cleaned = sanitize_compiled_voice_instructions(val["instructions"])
+            if cleaned != val["instructions"]:
+                val["instructions"] = cleaned
+                modified = True
+    if modified:
+        try:
+            write_json_dict(path, data)
+        except Exception:
+            pass
 
 
 def compile_voice_with_gepa(
@@ -866,10 +842,9 @@ def compile_voice_with_gepa(
         "best_val_score": best_val,
         "candidates_explored": candidates_count,
     }
-    with open(
-        _get_meta_path(prof.id, workspace_id=workspace_id), "w", encoding="utf-8"
-    ) as f:
-        json.dump(meta_payload, f, indent=2, ensure_ascii=False)
+    write_json_dict(
+        _get_meta_path(prof.id, workspace_id=workspace_id), meta_payload
+    )
 
     return get_profile_info(prof.id, workspace_id=workspace_id), usage
 
