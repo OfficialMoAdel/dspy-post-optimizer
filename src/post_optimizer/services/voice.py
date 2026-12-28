@@ -19,6 +19,9 @@ from post_optimizer.core.gepa_trainer import (
 from post_optimizer.core.gepa_trainer import (
     get_profile_info as _core_get_profile_info,
 )
+from post_optimizer.core.gepa_trainer import (
+    get_profile_path as _core_get_profile_path,
+)
 from post_optimizer.core.voice_learning import (
     compute_voice_nudge_status,
     retrieve_dynamic_few_shot_winners,
@@ -37,6 +40,14 @@ from post_optimizer.models import (
 )
 from post_optimizer.platforms import get_platform_profile
 from post_optimizer.services.workspaces import resolve_container
+
+
+def get_profile_path(
+    platform_id: str,
+    workspace_id: str = DEFAULT_WORKSPACE_ID,
+) -> str:
+    """Resolve compiled GEPA profile JSON path for `(workspace_id, platform_id)`."""
+    return _core_get_profile_path(platform_id, workspace_id=workspace_id)
 
 
 def get_profile_info(
@@ -200,6 +211,7 @@ __all__ = [
     "compute_voice_nudge_status",
     "delete_compiled_voice_profile",
     "get_profile_info",
+    "get_profile_path",
     "get_voice_nudge_status",
     "is_gepa_available",
     "list_voice_profile_records",

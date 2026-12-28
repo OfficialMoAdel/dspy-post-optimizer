@@ -3,7 +3,11 @@
 from typing import Any, List, Optional, Sequence
 
 from post_optimizer.config.container import AppContainer
-from post_optimizer.constants import DEFAULT_WORKSPACE_ID
+from post_optimizer.constants import (
+    DEFAULT_WORKSPACE_ID,
+    MAX_HISTORY_ITEMS,
+    MAX_OPTIMIZATION_HISTORY_ITEMS,
+)
 from post_optimizer.models import (
     CascadeDraft,
     CascadeOutputRecord,
@@ -71,6 +75,24 @@ def save_input_history(
     container: Optional[AppContainer] = None,
 ) -> None:
     resolve_container(container).runs.save_input_history(history, workspace_id)
+
+
+def prepend_input_history(history: Sequence[str], new_input: str) -> List[str]:
+    """Deduplicate and prepend a non-empty input item capped to `MAX_HISTORY_ITEMS`."""
+    cleaned = new_input.strip()
+    if not cleaned:
+        return list(history)
+    updated = [item for item in history if item != cleaned]
+    updated.insert(0, cleaned)
+    return updated[:MAX_HISTORY_ITEMS]
+
+
+def prepend_optimization_record(
+    records: Sequence[OptimizationRecord],
+    new_record: OptimizationRecord,
+) -> List[OptimizationRecord]:
+    """Prepend a new optimization record capped to `MAX_OPTIMIZATION_HISTORY_ITEMS`."""
+    return ([new_record] + list(records))[:MAX_OPTIMIZATION_HISTORY_ITEMS]
 
 
 def export_all_json(*, container: Optional[AppContainer] = None) -> str:

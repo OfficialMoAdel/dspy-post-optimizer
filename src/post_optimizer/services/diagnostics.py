@@ -24,6 +24,18 @@ class DoctorReport(BaseModel):
     checks: Dict[str, Dict[str, Any]]
 
 
+def get_storage_status(
+    *,
+    container: Optional[AppContainer] = None,
+) -> Dict[str, str]:
+    """Return non-sensitive SQLite filename and journal mode for UI diagnostics."""
+    c = resolve_container(container)
+    return {
+        "db_filename": Path(c.db.db_path).name,
+        "journal_mode": c.db.get_journal_mode(),
+    }
+
+
 def run_doctor(
     *,
     live_check: bool = False,

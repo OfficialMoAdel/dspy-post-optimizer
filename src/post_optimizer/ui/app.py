@@ -12,12 +12,14 @@ Features:
 from pathlib import Path
 from typing import Dict, Tuple
 
-import dspy
 import streamlit as st
 
 from post_optimizer.constants import (
     DEFAULT_ACTIVE_PLATFORMS,
+    DEFAULT_ADAPTER,
+    DEFAULT_MODEL,
     DEFAULT_REGISTER_PACK_ID,
+    DEFAULT_USE_CACHE,
     DEFAULT_VOICE_STRATEGY,
     DEFAULT_WARMTH_LEVEL,
     DEFAULT_WORKSPACE_ID,
@@ -34,54 +36,15 @@ from post_optimizer.constants import (
     VOICE_STRATEGIES,
     WARMTH_LEVEL_ORDER,
 )
-from post_optimizer.core.angles import (
-    PairwiseJudgeModule,
-    PairwiseTournamentOptimizer,
-    ParallelAngleExplorerModule,
-)
-from post_optimizer.core.campaign import MultiAngleCampaignGeneratorModule
-from post_optimizer.core.cascade import CascadeRepurposerModule
-from post_optimizer.core.evaluator import ThreadEvaluatorModule, TweetEvaluatorModule
-from post_optimizer.core.gepa_trainer import (
-    apply_compiled_profile_to_module,
-    build_gepa_dataset,
-    compile_voice_with_gepa,
-    is_gepa_available,
-)
-from post_optimizer.core.hill_climbing import (
-    HillClimbingOptimizer,
-    SurgicalThreadOptimizer,
-)
-from post_optimizer.core.register_packs import (
-    get_register_pack,
-    list_register_packs,
-)
-from post_optimizer.core.router import ContentRouterModule
-from post_optimizer.core.single_generator import TweetGeneratorModule
-from post_optimizer.core.steerer import (
-    SurgicalPostSteererModule,
-    extract_first_line_hook,
-)
-from post_optimizer.core.thread_engine import (
-    SurgicalTweetRefinerModule,
-    ThreadDrafterModule,
-    ThreadOutlineModule,
-)
-from post_optimizer.core.voice_learning import (
-    compute_voice_nudge_status,
-    retrieve_dynamic_few_shot_winners,
-)
-from post_optimizer.helpers import (
-    build_settings_dict,
-    collect_lm_history_usage,
+from post_optimizer.core.prompt_formatting import (
+    build_platform_context_note,
     format_fact_vault_for_prompt,
-    parse_style_examples_text,
-    slugify_workspace_id,
-    snapshot_lm_history,
 )
 from post_optimizer.lm_factory import (
+    configure_dspy_cache,
     get_available_adapters,
     get_dspy_adapter,
+    get_openrouter_api_key,
 )
 from post_optimizer.models import ModelPricing, VoiceProfileRecord, Workspace
 from post_optimizer.platforms import (
@@ -89,11 +52,69 @@ from post_optimizer.platforms import (
     PERSONA_PRESETS,
     PLATFORM_PROFILES,
     WARMTH_LEVEL_PRESETS,
-    build_platform_context_note,
     get_persona_preset,
     get_platform_profile,
-    get_steering_preset,
     get_warmth_preset,
+)
+from post_optimizer.services.diagnostics import get_storage_status
+from post_optimizer.services.generation import (
+    CampaignRequest,
+    CascadeRequest,
+    build_optimizer,
+    cascade_repurpose,
+    generate_campaign,
+)
+from post_optimizer.services.packs import (
+    get_pack as get_register_pack,
+)
+from post_optimizer.services.packs import (
+    list_packs as list_register_packs,
+)
+from post_optimizer.services.routing import recommend_content_route
+from post_optimizer.services.runs import (
+    export_all_json as export_database_json,
+)
+from post_optimizer.services.runs import (
+    list_runs as load_optimization_history,
+)
+from post_optimizer.services.runs import (
+    load_input_history,
+    save_input_history,
+    update_run_feedback,
+)
+from post_optimizer.services.runs import (
+    prepend_input_history as add_to_input_history,
+)
+from post_optimizer.services.runs import (
+    save_cascade_outputs as save_cascade_outputs_for_run,
+)
+from post_optimizer.services.steering import apply_surgical_steering
+from post_optimizer.services.voice import (
+    build_gepa_dataset,
+    compile_and_register_voice_profile,
+    compute_voice_nudge_status,
+    is_gepa_available,
+    list_voice_profile_records,
+    prepare_style_and_voice,
+    upsert_voice_profile_record,
+)
+from post_optimizer.services.workspaces import (
+    delete_workspace,
+    get_workspace,
+    list_facts,
+    list_glossary,
+    list_workspaces,
+    load_settings,
+    save_settings,
+    upsert_workspace,
+)
+from post_optimizer.services.workspaces import (
+    load_platform_rubrics as load_all_platform_categories,
+)
+from post_optimizer.shared.settings import build_settings_dict
+from post_optimizer.shared.text import (
+    parse_style_examples_text,
+    slugify_workspace_id,
 )
 from post_optimizer.ui.cache import (
     cached_get_profile_info,
@@ -124,33 +145,22 @@ from post_optimizer.ui.ui_components import (
     render_telemetry_strip,
     render_voice_nudge_banner,
 )
-from post_optimizer.utils import (
-    add_to_input_history,
-    delete_workspace,
-    ensure_database_migrated,
-    export_database_json,
-    get_database,
-    get_workspace,
-    initialize_dspy,
-    list_facts,
-    list_glossary,
-    list_voice_profile_records,
-    list_workspaces,
-    load_all_platform_categories,
-    load_input_history,
-    load_optimization_history,
-    load_settings,
-    save_cascade_outputs_for_run,
-    save_input_history,
-    save_settings,
-    update_run_feedback,
-    upsert_voice_profile_record,
-    upsert_workspace,
-)
 
 # Thin wrappers so tests can patch cleanly and UI leverages ui/cache.py
 get_dspy_lm = get_cached_dspy_lm
 get_evaluator_lm = get_cached_evaluator_lm
+
+
+def initialize_dspy(
+    model_name: str = DEFAULT_MODEL,
+    use_cache: bool = DEFAULT_USE_CACHE,
+    adapter_key: str = DEFAULT_ADAPTER,
+) -> bool:
+    """Validate API key availability and configure DSPy cache without mutating global settings."""
+    _ = model_name, adapter_key
+    get_openrouter_api_key()
+    configure_dspy_cache(use_cache=use_cache)
+    return True
 
 
 def fetch_openrouter_models(free_only: bool = False) -> Dict[str, str]:
@@ -170,7 +180,6 @@ def _fetch_catalog_and_pricing(
 
 
 def initialize_session_state() -> None:
-    ensure_database_migrated()
     settings = load_settings()
     ws_id = str(settings.get("active_workspace_id") or DEFAULT_WORKSPACE_ID)
     ws = get_workspace(ws_id) or get_workspace(DEFAULT_WORKSPACE_ID)
@@ -650,10 +659,10 @@ def render_sidebar_configuration() -> StudioRuntimeConfig:
 
             st.divider()
             with st.expander("Storage & JSON export", expanded=False):
-                db_instance = get_database()
+                storage_info = get_storage_status()
                 st.caption(
-                    f"SQLite `{Path(db_instance.db_path).name}` "
-                    f"(journal: `{db_instance.get_journal_mode()}`)"
+                    f"SQLite `{storage_info['db_filename']}` "
+                    f"(journal: `{storage_info['journal_mode']}`)"
                 )
                 st.download_button(
                     "Export all data (JSON)",
@@ -851,46 +860,30 @@ def main() -> None:
                     gen_lm = get_dspy_lm(
                         gen_model, use_cache=st.session_state.use_cache
                     )
-                    adapter = get_dspy_adapter(adapter_key)
-                    camp_gen = MultiAngleCampaignGeneratorModule()
-                    if active_compiled_voice and voice_strategy in ("gepa", "hybrid"):
-                        apply_compiled_profile_to_module(
-                            camp_gen,
-                            camp_prof.id,
-                            workspace_id=active_workspace.id,
-                        )
-                    camp_style_examples = parse_style_examples_text(
-                        st.session_state.style_examples_text
-                    )
-                    if voice_strategy in ("dynamic_few_shot", "hybrid"):
-                        camp_style_examples = (
-                            retrieve_dynamic_few_shot_winners(
-                                query_text=brief_txt,
-                                history_records=st.session_state.optimization_history,
-                                platform_id=camp_prof.id,
-                                top_k=3,
-                                register_pack=active_register_pack,
-                            )
-                            + camp_style_examples
-                        )
-                    with dspy.context(lm=gen_lm, adapter=adapter, track_usage=True):
-                        plan = camp_gen(
+                    camp_resp = generate_campaign(
+                        CampaignRequest(
                             source_brief=brief_txt,
-                            platform=camp_prof,
-                            persona=active_persona,
+                            platform_id=camp_pid,
+                            workspace_id=active_workspace.id,
                             angle_ids=chosen_angles,
+                            persona_id=active_persona.id,
                             language=output_language,
                             arabic_dialect=arabic_dialect,
-                            style_examples=camp_style_examples,
-                            fact_vault_text=fact_vault_text,
-                            banned_phrases=banned_phrases,
+                            register_pack_id=register_pack_id or "off",
+                            warmth_level=warmth_level or "off",
+                            voice_strategy=voice_strategy,
                             target_parts=st.session_state.thread_length,
+                            adapter_key=adapter_key,
+                            extra_style_examples=parse_style_examples_text(
+                                st.session_state.style_examples_text
+                            ),
+                            history_records=st.session_state.optimization_history,
+                            use_compiled_voice_override=active_compiled_voice,
                             pricing_map=pricing_map,
-                            register_pack=active_register_pack,
-                            workspace_glossary=workspace_glossary,
-                            warmth_level=warmth_level,
+                            generator_lm=gen_lm,
                         )
-                    st.session_state.campaign_plan = plan
+                    )
+                    st.session_state.campaign_plan = camp_resp.plan
                     st.rerun()
                 except Exception as exc:
                     st.error(f"Weekly campaign generation failed: {exc}")
@@ -1012,7 +1005,7 @@ def main() -> None:
                             r_lm = get_dspy_lm(
                                 gen_model, temperature=0.8, use_cache=False
                             )
-                            p_info, _ = compile_voice_with_gepa(
+                            compile_and_register_voice_profile(
                                 platform_id=active_platform.id,
                                 trainset=ds,
                                 categories=active_categories,
@@ -1022,23 +1015,9 @@ def main() -> None:
                                 adapter=get_dspy_adapter(adapter_key),
                                 max_metric_calls=GEPA_DEFAULT_BUDGET,
                                 workspace_id=active_workspace.id,
+                                dialect=arabic_dialect,
                                 banned_phrases=banned_phrases,
-                            )
-                            upsert_voice_profile_record(
-                                VoiceProfileRecord(
-                                    workspace_id=active_workspace.id,
-                                    platform_id=active_platform.id,
-                                    dialect=arabic_dialect,
-                                    strategy="gepa",
-                                    artifact_path=p_info.path,
-                                    val_metrics={
-                                        "baseline_val_score": p_info.baseline_val_score,
-                                        "best_val_score": p_info.best_val_score,
-                                        "eval_split_label": p_info.eval_split_label,
-                                    },
-                                    trained_on_count=voice_nudge.total_winners,
-                                    updated_at=p_info.saved_at,
-                                )
+                                trained_on_count=voice_nudge.total_winners,
                             )
                             st.session_state.steer_notice = (
                                 f"Refreshed GEPA voice profile from {voice_nudge.total_winners} winners."
@@ -1208,14 +1187,13 @@ def main() -> None:
                     router_lm = get_evaluator_lm(
                         eval_model, use_cache=st.session_state.use_cache
                     )
-                    adapter = get_dspy_adapter(adapter_key)
-                    router = ContentRouterModule()
-                    with dspy.context(lm=router_lm, adapter=adapter, track_usage=True):
-                        rec = router(
-                            input_text=input_text.strip(),
-                            active_platform_ids=active_platforms,
-                            persona=active_persona,
-                        )
+                    rec = recommend_content_route(
+                        input_text=input_text.strip(),
+                        active_platform_ids=active_platforms,
+                        persona=active_persona,
+                        router_lm=router_lm,
+                        adapter=get_dspy_adapter(adapter_key),
+                    )
                     st.session_state.route_recommendation = rec
                     st.rerun()
                 except Exception as e:
@@ -1334,100 +1312,54 @@ def main() -> None:
                     if steer_preset_id is not None and isinstance(
                         st.session_state.best_content, str
                     ):
-                        preset = get_steering_preset(steer_preset_id)
-                        with st.spinner(f"Applying {preset.label}..."):
+                        with st.spinner("Applying steering preset..."):
                             try:
                                 steer_lm = get_dspy_lm(
                                     gen_model, use_cache=st.session_state.use_cache
                                 )
-                                adapter = get_dspy_adapter(adapter_key)
-                                steer_lang = preset.force_language or output_language
-                                steer_dialect = preset.force_dialect or arabic_dialect
-                                steer_ctx = build_platform_context_note(
-                                    active_platform,
-                                    active_persona,
-                                    language=steer_lang,
-                                    arabic_dialect=steer_dialect,
-                                    fact_vault_text=fact_vault_text,
-                                    register_pack=active_register_pack,
-                                    input_text=st.session_state.optimizing_text
+                                outcome = apply_surgical_steering(
+                                    preset_id=steer_preset_id,
+                                    original_concept=st.session_state.optimizing_text
                                     or input_text.strip(),
+                                    current_post=st.session_state.best_content,
+                                    platform=active_platform,
+                                    persona=active_persona,
+                                    workspace=active_workspace,
+                                    output_language=output_language,
+                                    arabic_dialect=arabic_dialect,
+                                    fact_vault_text=fact_vault_text,
+                                    banned_phrases=banned_phrases,
+                                    steer_lm=steer_lm,
+                                    adapter=get_dspy_adapter(adapter_key),
+                                    voice_strategy=voice_strategy,
+                                    use_compiled_voice=active_compiled_voice,
+                                    manual_style_examples=parse_style_examples_text(
+                                        st.session_state.style_examples_text
+                                    ),
+                                    history_records=st.session_state.optimization_history,
+                                    register_pack=active_register_pack,
                                     workspace_glossary=workspace_glossary,
                                     warmth_level=warmth_level,
-                                )
-                                locked_prefix = (
-                                    extract_first_line_hook(
-                                        st.session_state.best_content
-                                    )
-                                    if preset.lock_first_line
-                                    else ""
-                                )
-                                steerer = SurgicalPostSteererModule(
-                                    platform=active_platform
-                                )
-                                if active_compiled_voice and voice_strategy in (
-                                    "gepa",
-                                    "hybrid",
-                                ):
-                                    apply_compiled_profile_to_module(
-                                        steerer,
-                                        active_platform.id,
-                                        workspace_id=active_workspace.id,
-                                    )
-                                style_examples = parse_style_examples_text(
-                                    st.session_state.style_examples_text
-                                )
-                                if voice_strategy in ("dynamic_few_shot", "hybrid"):
-                                    dyn_winners = retrieve_dynamic_few_shot_winners(
-                                        query_text=st.session_state.optimizing_text
-                                        or input_text.strip(),
-                                        history_records=st.session_state.optimization_history,
-                                        platform_id=active_platform.id,
-                                        top_k=3,
-                                        register_pack=active_register_pack,
-                                    )
-                                    style_examples = dyn_winners + style_examples
-                                snap = snapshot_lm_history(steer_lm)
-                                with dspy.context(
-                                    lm=steer_lm, adapter=adapter, track_usage=True
-                                ):
-                                    res = steerer(
-                                        original_concept=st.session_state.optimizing_text
-                                        or input_text.strip(),
-                                        current_post=st.session_state.best_content,
-                                        steering_instruction=preset.instruction,
-                                        platform_context=steer_ctx,
-                                        style_examples=style_examples,
-                                        locked_prefix=locked_prefix,
-                                        banned_phrases=banned_phrases,
-                                        register_pack=active_register_pack,
-                                        warmth_level=warmth_level,
-                                        language=steer_lang,
-                                    )
-                                steer_usage = collect_lm_history_usage(
-                                    snap,
-                                    steer_lm,
-                                    fallback_usage=res.usage,
                                     pricing_map=pricing_map,
                                 )
-                                st.session_state.best_content = res.content
+                                st.session_state.best_content = outcome.result.content
                                 st.session_state.run_token_usage = (
-                                    st.session_state.run_token_usage + steer_usage
+                                    st.session_state.run_token_usage + outcome.usage
                                 )
                                 st.session_state.last_error = ""
                                 lock_note = (
                                     " (first line locked verbatim)"
-                                    if locked_prefix
+                                    if outcome.locked_prefix
                                     else ""
                                 )
                                 st.session_state.steer_notice = (
-                                    f"Applied {preset.label}{lock_note} | "
-                                    f"Usage: {steer_usage.formatted_summary()}"
+                                    f"Applied {outcome.preset_label}{lock_note} | "
+                                    f"Usage: {outcome.usage.formatted_summary()}"
                                 )
                                 st.rerun()
                             except Exception as e:
                                 st.session_state.last_error = (
-                                    f"Steering ({preset.label}) failed: {str(e)}"
+                                    f"Steering ({steer_preset_id}) failed: {str(e)}"
                                 )
                                 st.rerun()
 
@@ -1477,43 +1409,35 @@ def main() -> None:
                                 gen_lm = get_dspy_lm(
                                     gen_model, use_cache=st.session_state.use_cache
                                 )
-                                adapter = get_dspy_adapter(adapter_key)
-                                repurposer = CascadeRepurposerModule()
-                                style_examples = parse_style_examples_text(
-                                    st.session_state.style_examples_text
-                                )
-                                snap = snapshot_lm_history(gen_lm)
-                                with dspy.context(
-                                    lm=gen_lm, adapter=adapter, track_usage=True
-                                ):
-                                    drafts = repurposer(
+                                casc_resp = cascade_repurpose(
+                                    CascadeRequest(
+                                        anchor_content=st.session_state.best_content,
+                                        source_platform_id=active_platform.id,
+                                        target_platform_ids=target_ids,
                                         original_concept=st.session_state.optimizing_text
                                         or input_text.strip(),
-                                        source_platform=active_platform,
-                                        anchor_content=st.session_state.best_content,
-                                        target_platform_ids=target_ids,
-                                        persona=active_persona,
+                                        workspace_id=active_workspace.id,
+                                        persona_id=active_persona.id,
                                         language=cascade_lang,
                                         arabic_dialect=arabic_dialect,
-                                        style_examples=style_examples,
+                                        register_pack_id=register_pack_id or "off",
+                                        warmth_level=warmth_level or "off",
+                                        voice_strategy=voice_strategy,
                                         target_parts=st.session_state.thread_length,
-                                        fact_vault_text=fact_vault_text,
-                                        banned_phrases=banned_phrases,
-                                        register_pack=active_register_pack,
-                                        workspace_glossary=workspace_glossary,
-                                        warmth_level=warmth_level,
+                                        adapter_key=adapter_key,
+                                        extra_style_examples=parse_style_examples_text(
+                                            st.session_state.style_examples_text
+                                        ),
+                                        pricing_map=pricing_map,
+                                        generator_lm=gen_lm,
                                     )
-                                usage = collect_lm_history_usage(
-                                    snap,
-                                    gen_lm,
-                                    fallback_usage=repurposer.last_usage,
-                                    pricing_map=pricing_map,
                                 )
-                                st.session_state.cascade_drafts = drafts
-                                st.session_state.cascade_usage = usage
+                                st.session_state.cascade_drafts = casc_resp.drafts
+                                st.session_state.cascade_usage = casc_resp.usage
                                 if st.session_state.get("current_run_id"):
                                     save_cascade_outputs_for_run(
-                                        int(st.session_state.current_run_id), drafts
+                                        int(st.session_state.current_run_id),
+                                        casc_resp.drafts,
                                     )
                                 st.rerun()
                             except Exception as e:
@@ -1561,23 +1485,18 @@ def main() -> None:
                 eval_model, use_cache=st.session_state.use_cache
             )
             adapter = get_dspy_adapter(adapter_key)
-            style_examples = parse_style_examples_text(
-                st.session_state.style_examples_text
+            style_examples, use_gepa_now = prepare_style_and_voice(
+                workspace=active_workspace,
+                platform_id=active_platform.id,
+                query_text=st.session_state.optimizing_text,
+                voice_strategy=voice_strategy,
+                use_compiled_voice=active_compiled_voice,
+                extra_style_examples=parse_style_examples_text(
+                    st.session_state.style_examples_text
+                ),
+                register_pack=active_register_pack,
+                history_records=st.session_state.optimization_history,
             )
-            use_gepa_now = active_compiled_voice and voice_strategy in (
-                "gepa",
-                "hybrid",
-            )
-            if voice_strategy in ("dynamic_few_shot", "hybrid"):
-                dyn_winners = retrieve_dynamic_few_shot_winners(
-                    query_text=st.session_state.optimizing_text,
-                    history_records=st.session_state.optimization_history,
-                    platform_id=active_platform.id,
-                    top_k=3,
-                    register_pack=active_register_pack,
-                )
-                style_examples = dyn_winners + style_examples
-
             platform_ctx = build_platform_context_note(
                 active_platform,
                 active_persona,
@@ -1589,117 +1508,31 @@ def main() -> None:
                 workspace_glossary=workspace_glossary,
                 warmth_level=warmth_level,
             )
-            compiled_loaded = False
-
-            angle_explorer = ParallelAngleExplorerModule() if use_parallel else None
-            if angle_explorer is not None and use_gepa_now:
-                if apply_compiled_profile_to_module(
-                    angle_explorer,
-                    active_platform.id,
-                    workspace_id=active_workspace.id,
-                ):
-                    compiled_loaded = True
-
-            if active_platform.kind == "multi":
-                drafter_mod = ThreadDrafterModule(platform=active_platform)
-                refiner_mod = SurgicalTweetRefinerModule(platform=active_platform)
-                if use_gepa_now:
-                    d_ok = apply_compiled_profile_to_module(
-                        drafter_mod,
-                        active_platform.id,
-                        workspace_id=active_workspace.id,
-                    )
-                    r_ok = apply_compiled_profile_to_module(
-                        refiner_mod,
-                        active_platform.id,
-                        workspace_id=active_workspace.id,
-                    )
-                    compiled_loaded = compiled_loaded or d_ok or r_ok
-                optimizer = SurgicalThreadOptimizer(
-                    outliner=ThreadOutlineModule(),
-                    drafter=drafter_mod,
-                    refiner=refiner_mod,
-                    evaluator=ThreadEvaluatorModule(),
-                    categories=active_categories,
-                    generator_lm=generator_lm,
-                    evaluator_lm=evaluator_lm,
-                    platform=active_platform,
-                    platform_context=platform_ctx,
-                    adapter=adapter,
-                    angle_explorer=angle_explorer,
-                    target_length=st.session_state.thread_length,
-                    max_iterations=iterations,
-                    patience=patience,
-                    style_examples=style_examples,
-                    run_seed=st.session_state.run_seed,
-                    reserve_numbering=st.session_state.add_numbering,
-                    enable_streaming=enable_streaming,
-                    banned_phrases=banned_phrases,
-                    pricing_map=pricing_map,
-                    register_pack=active_register_pack,
-                    warmth_level=warmth_level,
-                    language=output_language,
-                )
-            elif optimization_strategy == "pairwise":
-                pairwise_explorer = ParallelAngleExplorerModule()
-                if use_gepa_now:
-                    compiled_loaded = apply_compiled_profile_to_module(
-                        pairwise_explorer,
-                        active_platform.id,
-                        workspace_id=active_workspace.id,
-                    )
-                optimizer = PairwiseTournamentOptimizer(
-                    angle_explorer=pairwise_explorer,
-                    pairwise_judge=PairwiseJudgeModule(),
-                    evaluator=TweetEvaluatorModule(),
-                    categories=active_categories,
-                    generator_lm=generator_lm,
-                    evaluator_lm=evaluator_lm,
-                    platform=active_platform,
-                    platform_context=platform_ctx,
-                    adapter=adapter,
-                    style_examples=style_examples,
-                    run_seed=st.session_state.run_seed,
-                    polish_draft=polish_draft,
-                    banned_phrases=banned_phrases,
-                    pricing_map=pricing_map,
-                    register_pack=active_register_pack,
-                    warmth_level=warmth_level,
-                    language=output_language,
-                )
-            else:
-                gen_mod = TweetGeneratorModule(platform=active_platform)
-                if use_gepa_now:
-                    compiled_loaded = (
-                        apply_compiled_profile_to_module(
-                            gen_mod,
-                            active_platform.id,
-                            workspace_id=active_workspace.id,
-                        )
-                        or compiled_loaded
-                    )
-                optimizer = HillClimbingOptimizer(
-                    generator=gen_mod,
-                    evaluator=TweetEvaluatorModule(),
-                    categories=active_categories,
-                    generator_lm=generator_lm,
-                    evaluator_lm=evaluator_lm,
-                    platform=active_platform,
-                    platform_context=platform_ctx,
-                    adapter=adapter,
-                    angle_explorer=angle_explorer,
-                    max_iterations=iterations,
-                    patience=patience,
-                    style_examples=style_examples,
-                    run_seed=st.session_state.run_seed,
-                    enable_streaming=enable_streaming,
-                    polish_draft=polish_draft,
-                    banned_phrases=banned_phrases,
-                    pricing_map=pricing_map,
-                    register_pack=active_register_pack,
-                    warmth_level=warmth_level,
-                    language=output_language,
-                )
+            optimizer, compiled_loaded = build_optimizer(
+                platform_id=active_platform.id,
+                workspace_id=active_workspace.id,
+                strategy=optimization_strategy,
+                categories=active_categories,
+                generator_lm=generator_lm,
+                evaluator_lm=evaluator_lm,
+                platform_context=platform_ctx,
+                adapter=adapter,
+                style_examples=style_examples,
+                use_gepa=use_gepa_now,
+                target_parts=st.session_state.thread_length,
+                iterations=iterations,
+                patience=patience,
+                run_seed=st.session_state.run_seed,
+                reserve_numbering=st.session_state.add_numbering,
+                enable_streaming=enable_streaming,
+                use_parallel=use_parallel,
+                polish_draft=polish_draft,
+                banned_phrases=banned_phrases,
+                pricing_map=pricing_map,
+                register_pack=active_register_pack,
+                warmth_level=warmth_level,
+                language=output_language,
+            )
 
             manager = OptimizationManager(optimizer)
             try:

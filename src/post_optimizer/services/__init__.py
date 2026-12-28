@@ -1,6 +1,10 @@
 """Capability-based application service layer (zero Streamlit, zero direct SQLite/HTTP)."""
 
-from post_optimizer.services.diagnostics import DoctorReport, run_doctor
+from post_optimizer.services.diagnostics import (
+    DoctorReport,
+    get_storage_status,
+    run_doctor,
+)
 from post_optimizer.services.generation import (
     CampaignRequest,
     CampaignResponse,
@@ -100,6 +104,7 @@ __all__ = [
     "get_glossary",
     "get_pack",
     "get_profile_info",
+    "get_storage_status",
     "get_voice_nudge_status",
     "get_workspace",
     "ingest_source",

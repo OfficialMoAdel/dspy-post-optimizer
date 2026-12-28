@@ -9,6 +9,7 @@ from typing import Dict, Optional, Tuple
 import dspy
 import streamlit as st
 
+from post_optimizer.clients.openrouter_client import fetch_openrouter_catalog
 from post_optimizer.constants import (
     DEFAULT_EVALUATOR_MODEL,
     DEFAULT_USE_CACHE,
@@ -16,14 +17,13 @@ from post_optimizer.constants import (
     EVALUATOR_TEMPERATURE,
     GENERATOR_BASE_TEMPERATURE,
 )
-from post_optimizer.core.gepa_trainer import get_profile_info, get_profile_path
 from post_optimizer.lm_factory import (
     create_base_dspy_lm,
     create_isolated_lm,
     get_api_key_fingerprint,
 )
 from post_optimizer.models import CompiledProfileInfo, ModelPricing
-from post_optimizer.openrouter import fetch_openrouter_catalog
+from post_optimizer.services.voice import get_profile_info, get_profile_path
 
 
 @st.cache_resource

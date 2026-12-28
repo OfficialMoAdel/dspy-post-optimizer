@@ -39,41 +39,13 @@ from post_optimizer.core.campaign import (
     export_campaign_markdown,
 )
 from post_optimizer.core.drift_gate import evaluate_drift, is_colloquial_dialect
-from post_optimizer.core.gepa_trainer import (
-    build_gepa_dataset,
-    compile_voice_with_gepa,
-    delete_compiled_profile,
-    is_gepa_available,
-)
 from post_optimizer.core.glossary import merge_glossary_entries
-from post_optimizer.core.ingest import (
-    IngestError,
-    enrich_ingest_with_lm,
-    ingest_uploaded_file,
-    ingest_url,
-)
+from post_optimizer.core.ingest import IngestError
 from post_optimizer.core.pack_extractor import (
     MIN_PERSONAL_PACK_SAMPLES,
-    extract_and_save_personal_pack,
     parse_sample_posts,
 )
-from post_optimizer.core.register_packs import (
-    delete_custom_register_pack,
-    list_custom_register_pack_ids,
-    list_register_packs,
-)
 from post_optimizer.core.voice_learning import is_real_world_winner
-from post_optimizer.helpers import (
-    format_thread_for_export,
-    is_rtl_text,
-    parse_banned_phrases_text,
-    parse_style_examples_text,
-    platform_effective_length,
-    render_ai_slop_highlighted_html,
-    render_word_diff_html,
-    thread_tweet_max_length,
-    truncate_category_display,
-)
 from post_optimizer.lm_factory import get_dspy_adapter
 from post_optimizer.models import (
     CampaignPlan,
@@ -92,26 +64,64 @@ from post_optimizer.models import (
     RouteRecommendation,
     TokenUsage,
     VoiceNudgeStatus,
-    VoiceProfileRecord,
     Workspace,
 )
 from post_optimizer.platforms import STEERING_PRESETS, get_platform_profile
+from post_optimizer.services.ingest_service import ingest_source
+from post_optimizer.services.packs import (
+    delete_custom_pack as delete_custom_register_pack,
+)
+from post_optimizer.services.packs import (
+    extract_personal_pack_service,
+)
+from post_optimizer.services.packs import (
+    list_custom_pack_ids as list_custom_register_pack_ids,
+)
+from post_optimizer.services.packs import (
+    list_packs as list_register_packs,
+)
+from post_optimizer.services.runs import (
+    list_runs as load_optimization_history,
+)
+from post_optimizer.services.runs import (
+    update_run_feedback,
+)
+from post_optimizer.services.voice import (
+    build_gepa_dataset,
+    compile_and_register_voice_profile,
+    is_gepa_available,
+)
+from post_optimizer.services.voice import (
+    delete_compiled_voice_profile as delete_compiled_profile,
+)
+from post_optimizer.services.workspaces import (
+    delete_fact,
+    delete_glossary_entry,
+    list_facts,
+    list_glossary,
+    upsert_fact,
+    upsert_glossary_entry,
+)
+from post_optimizer.services.workspaces import (
+    save_platform_rubrics as save_all_platform_categories,
+)
+from post_optimizer.shared.rubrics import platform_effective_length
+from post_optimizer.shared.text import (
+    format_thread_for_export,
+    is_rtl_text,
+    parse_banned_phrases_text,
+    parse_style_examples_text,
+    thread_tweet_max_length,
+    truncate_category_display,
+)
 from post_optimizer.ui.cache import (
     cached_get_profile_info,
     get_cached_dspy_lm,
     get_cached_evaluator_lm,
 )
-from post_optimizer.utils import (
-    delete_fact,
-    delete_glossary_entry,
-    list_facts,
-    list_glossary,
-    load_optimization_history,
-    save_all_platform_categories,
-    update_run_feedback,
-    upsert_fact,
-    upsert_glossary_entry,
-    upsert_voice_profile_record,
+from post_optimizer.ui.html_renderers import (
+    render_ai_slop_highlighted_html,
+    render_word_diff_html,
 )
 
 
@@ -1781,19 +1791,18 @@ def render_personal_pack_extractor_panel(
         ):
             try:
                 lm_instance = None
-                adapter_instance = None
                 if use_ai_enrich:
                     lm_instance = get_cached_dspy_lm(
                         gen_model, use_cache=st.session_state.use_cache
                     )
-                    adapter_instance = get_dspy_adapter(adapter_key)
-                result = extract_and_save_personal_pack(
+                result = extract_personal_pack_service(
                     pack_name=pack_name.strip(),
-                    samples_or_raw_text=parsed_preview,
+                    samples=parsed_preview,
                     default_platform_id=active_platform_id,
                     use_ai=use_ai_enrich,
+                    adapter_key=adapter_key,
                     lm=lm_instance,
-                    adapter=adapter_instance,
+                    workspace_id=workspace.id,
                 )
                 st.session_state.personal_pack_notice = (
                     f"Saved Personal Dialect Pack '{result.pack.name}' (`{result.pack.id}`) — "
@@ -1972,7 +1981,7 @@ def render_gepa_trainer_tab(
                     )
                     adapter = get_dspy_adapter(adapter_key)
 
-                    profile_info, usage = compile_voice_with_gepa(
+                    profile_info, usage = compile_and_register_voice_profile(
                         platform_id=target_pid,
                         trainset=dataset,
                         categories=active_cats,
@@ -1982,30 +1991,9 @@ def render_gepa_trainer_tab(
                         adapter=adapter,
                         max_metric_calls=budget,
                         workspace_id=workspace_id,
+                        dialect=arabic_dialect,
                         banned_phrases=banned_phrases,
-                    )
-                    trained_count = max(
-                        profile_info.num_examples + profile_info.val_examples,
-                        real_winners_count,
-                    )
-                    upsert_voice_profile_record(
-                        VoiceProfileRecord(
-                            workspace_id=workspace_id,
-                            platform_id=target_pid,
-                            dialect=arabic_dialect,
-                            strategy="gepa",
-                            artifact_path=profile_info.path,
-                            val_metrics={
-                                "baseline_val_score": profile_info.baseline_val_score,
-                                "best_val_score": profile_info.best_val_score,
-                                "eval_split_label": profile_info.eval_split_label,
-                                "val_examples": profile_info.val_examples,
-                                "candidates_explored": profile_info.candidates_explored,
-                                "budget_calls": profile_info.budget_calls,
-                            },
-                            trained_on_count=trained_count,
-                            updated_at=profile_info.saved_at,
-                        )
+                        trained_on_count=max(len(dataset), real_winners_count),
                     )
                     score_note = ""
                     if (
@@ -2120,24 +2108,23 @@ def render_ingest_panel(
         if import_clicked:
             with st.spinner("Importing source and extracting verified facts..."):
                 try:
-                    if uploaded is not None:
-                        res = ingest_uploaded_file(
-                            filename=uploaded.name,
-                            raw_bytes=uploaded.getvalue(),
-                        )
-                    else:
-                        res = ingest_url(url_val.strip())
-
-                    if use_llm_facts:
-                        lm = get_cached_dspy_lm(
+                    lm = (
+                        get_cached_dspy_lm(
                             gen_model, use_cache=st.session_state.use_cache
                         )
-                        res = enrich_ingest_with_lm(
-                            res,
-                            lm=lm,
-                            adapter=get_dspy_adapter(adapter_key),
-                            pricing_map=pricing_map,
-                        )
+                        if use_llm_facts
+                        else None
+                    )
+                    res, _, _ = ingest_source(
+                        url=url_val.strip() if uploaded is None else None,
+                        uploaded_filename=uploaded.name if uploaded is not None else None,
+                        uploaded_bytes=uploaded.getvalue() if uploaded is not None else None,
+                        workspace_id=workspace.id,
+                        enrich_with_ai=use_llm_facts,
+                        adapter_key=adapter_key,
+                        lm=lm,
+                        pricing_map=pricing_map,
+                    )
 
                     st.session_state.last_ingest_result = res
                     st.rerun()

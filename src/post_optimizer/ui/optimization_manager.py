@@ -1,43 +1,33 @@
 """
-Optimization loop manager bridging PairwiseTournamentOptimizer / HillClimbingOptimizer /
-SurgicalThreadOptimizer with Streamlit UI (v9).
-Handles live streaming, stage status updates, isolated token + USD cost tracking, and atomic persistence.
+Optimization loop manager bridging any `ContentOptimizer` (Pairwise, HillClimbing,
+SurgicalThread, or legacy `.run()`/`.optimize()` stub) with Streamlit UI.
+Handles live streaming, stage status updates, isolated token + USD cost tracking, and persistence
+through `post_optimizer.services.runs` (zero `isinstance` branching, zero `utils` imports).
 """
 
 import time
 from datetime import datetime
-from typing import Any, Union
+from typing import Any
 
 import streamlit as st
 
 from post_optimizer.constants import DEFAULT_WORKSPACE_ID, ITERATION_SLEEP_TIME
-from post_optimizer.core.angles import PairwiseTournamentOptimizer
-from post_optimizer.core.hill_climbing import (
-    HillClimbingOptimizer,
-    SurgicalThreadOptimizer,
-)
+from post_optimizer.core.optimizer_contract import adapt_optimizer
 from post_optimizer.models import (
+    OptimizationOutcome,
     OptimizationRecord,
     OptimizationStepResult,
-    PairwiseRunResult,
     PlatformProfile,
     TokenUsage,
 )
+from post_optimizer.services.runs import prepend_optimization_record, sync_runs
 from post_optimizer.ui.session_state_manager import SessionStateManager
-from post_optimizer.utils import add_optimization_record, save_optimization_history
 
 
 class OptimizationManager:
     """Manages optimization execution, live streaming/progress updates, and persistence."""
 
-    def __init__(
-        self,
-        optimizer: Union[
-            PairwiseTournamentOptimizer,
-            HillClimbingOptimizer,
-            SurgicalThreadOptimizer,
-        ],
-    ):
+    def __init__(self, optimizer: Any):
         self.optimizer = optimizer
 
     def _persist_run_record(
@@ -80,11 +70,11 @@ class OptimizationManager:
                 record = record.model_copy(update={"id": prev_id})
             st.session_state.optimization_history[0] = record
         else:
-            st.session_state.optimization_history = add_optimization_record(
+            st.session_state.optimization_history = prepend_optimization_record(
                 st.session_state.optimization_history, record
             )
             record_inserted = True
-        persisted = save_optimization_history(
+        persisted = sync_runs(
             st.session_state.optimization_history,
             workspace_id=workspace_id,
         )
@@ -94,49 +84,39 @@ class OptimizationManager:
                 st.session_state.current_run_id = persisted[0].id
         return record_inserted
 
-    def run_pairwise(
+    def _finalize_single_shot(
         self,
+        outcome: OptimizationOutcome,
+        *,
         input_text: str,
         platform: PlatformProfile,
         progress_placeholder: Any,
-        status_placeholder: Any,
-        used_compiled_voice: bool = False,
+        used_compiled_voice: bool,
+        run_timestamp: str,
     ) -> None:
-        """Execute the fast v9 3-Angle -> Hard Gate -> Pairwise Tournament workflow."""
-        assert isinstance(self.optimizer, PairwiseTournamentOptimizer)
-        st.session_state.scores_history = []
-        st.session_state.run_token_usage = TokenUsage()
-        st.session_state.last_error = ""
-        st.session_state.completion_message = ""
-        st.session_state.pairwise_matchups = []
-        run_timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-        self.optimizer.on_status = lambda msg: status_placeholder.markdown(msg)
-        progress_placeholder.progress(0.25)
-
-        result: PairwiseRunResult = self.optimizer.run(input_text)
         progress_placeholder.progress(1.0)
-
         best_score = (
-            result.evaluation.weighted_score() if result.evaluation is not None else 0.0
+            outcome.evaluation.weighted_score()
+            if outcome.evaluation is not None
+            else 0.0
         )
         SessionStateManager.update(
             iteration_count=1,
             no_improvement_count=0,
             last_temperature=0.7,
             target_tweet_index=None,
-            run_token_usage=result.usage,
-            generator_inputs=result.generator_inputs,
-            evaluator_inputs=result.evaluator_inputs,
-            best_content=result.best_content,
-            candidate_content=result.best_content,
+            run_token_usage=outcome.usage,
+            generator_inputs=outcome.generator_inputs,
+            evaluator_inputs=outcome.evaluator_inputs,
+            best_content=outcome.best_content,
+            candidate_content=outcome.best_content,
             best_score=best_score,
-            parallel_candidates=result.candidates,
-            selected_angle_index=result.winner_index,
-            pairwise_matchups=result.matchups,
+            parallel_candidates=outcome.candidates,
+            selected_angle_index=outcome.winner_index,
+            pairwise_matchups=outcome.matchups,
         )
-        if result.evaluation is not None:
-            st.session_state.scores_history = [result.evaluation]
+        if outcome.evaluation is not None:
+            st.session_state.scores_history = [outcome.evaluation]
 
         self._persist_run_record(
             input_text=input_text,
@@ -150,8 +130,8 @@ class OptimizationManager:
         voice_tag = " | 🧠 Voice Profile" if used_compiled_voice else ""
         st.session_state.completion_message = (
             f"✓ **{platform.short_label} Ready (Pairwise 3-Angle)**{voice_tag} | "
-            f"{len(result.candidates)} valid angles{score_note} | "
-            f"Usage: **{result.usage.formatted_summary()}**"
+            f"{len(outcome.candidates)} valid angles{score_note} | "
+            f"Usage: **{outcome.usage.formatted_summary()}**"
         )
 
     def run_optimization(
@@ -165,16 +145,6 @@ class OptimizationManager:
         live_preview_placeholder: Any = None,
         used_compiled_voice: bool = False,
     ) -> None:
-        if isinstance(self.optimizer, PairwiseTournamentOptimizer):
-            self.run_pairwise(
-                input_text=input_text,
-                platform=platform,
-                progress_placeholder=progress_placeholder,
-                status_placeholder=status_placeholder,
-                used_compiled_voice=used_compiled_voice,
-            )
-            return
-
         st.session_state.scores_history = []
         st.session_state.run_token_usage = TokenUsage()
         st.session_state.last_error = ""
@@ -186,11 +156,16 @@ class OptimizationManager:
         last_step_error = ""
         non_baseline_steps = 0
         non_baseline_ok = 0
+        steps_seen = 0
         run_timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         record_inserted = False
 
-        self.optimizer.on_status = lambda msg: status_placeholder.markdown(msg)
+        progress_placeholder.progress(0.25)
 
+        def _on_status(msg: str) -> None:
+            status_placeholder.markdown(msg)
+
+        on_token = None
         if live_preview_placeholder is not None:
 
             def _stream_cb(partial_text: str) -> None:
@@ -198,10 +173,12 @@ class OptimizationManager:
                     st.caption(f"Streaming {platform.item_label.lower()}...")
                     st.info(partial_text + "▌")
 
-            self.optimizer.on_stream_chunk = _stream_cb
+            on_token = _stream_cb
 
-        for step in self.optimizer.optimize(input_text):
-            assert isinstance(step, OptimizationStepResult)
+        def _on_step(step: OptimizationStepResult) -> None:
+            nonlocal early_stop, error_count, last_step_error
+            nonlocal non_baseline_steps, non_baseline_ok, record_inserted, steps_seen
+            steps_seen += 1
 
             cumulative_usage = st.session_state.run_token_usage + step.step_usage
             updates = dict(
@@ -277,6 +254,26 @@ class OptimizationManager:
                         st.info(step.best_content)
 
             time.sleep(ITERATION_SLEEP_TIME)
+
+        adapted = adapt_optimizer(self.optimizer)
+        outcome = adapted.execute(
+            input_text,
+            on_step=_on_step,
+            on_status=_on_status,
+            on_token=on_token,
+            should_stop=lambda: bool(st.session_state.get("stop_requested", False)),
+        )
+
+        if steps_seen == 0:
+            self._finalize_single_shot(
+                outcome,
+                input_text=input_text,
+                platform=platform,
+                progress_placeholder=progress_placeholder,
+                used_compiled_voice=used_compiled_voice,
+                run_timestamp=run_timestamp,
+            )
+            return
 
         final_usage: TokenUsage = st.session_state.run_token_usage
 
