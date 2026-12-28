@@ -1,7 +1,7 @@
 """Typed runtime configuration contracts for the Streamlit Studio UI."""
 
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import Any, Callable, Dict, List, Tuple
 
 from post_optimizer.models import (
     ModelPricing,
@@ -9,6 +9,25 @@ from post_optimizer.models import (
     PlatformProfile,
     Workspace,
 )
+
+
+@dataclass(frozen=True)
+class UiRuntimeDeps:
+    """
+    Injected UI runtime dependencies constructed in `ui/app.py` so `ui/sidebar.py`
+    and `ui/tabs/*` honor every test monkeypatch seam on `post_optimizer.ui.app.*`
+    and `post_optimizer.ui.cache.*` without hitting the live network.
+    """
+
+    fetch_openrouter_models: Callable[..., Dict[str, str]]
+    cached_openrouter_catalog: Any
+    cached_get_profile_info: Callable[..., Any]
+    initialize_dspy: Callable[..., bool]
+    get_dspy_lm: Callable[..., Any]
+    get_evaluator_lm: Callable[..., Any]
+    fetch_catalog_and_pricing: Callable[..., Tuple[Dict[str, str], Dict[str, ModelPricing]]]
+    persist_current_settings: Callable[..., None]
+    switch_active_workspace: Callable[[Workspace], None]
 
 
 @dataclass(frozen=True)
