@@ -6,10 +6,10 @@ import sqlite3
 from typing import Any, Callable, Collection, ContextManager, Dict, List, Optional
 
 from post_optimizer.constants import DEFAULT_WORKSPACE_ID
-from post_optimizer.helpers import normalize_categories
 from post_optimizer.models import CategoryConfig
 from post_optimizer.platforms import PLATFORM_PROFILES
 from post_optimizer.repositories.sqlite.connection import now_str
+from post_optimizer.shared.rubrics import normalize_categories
 from post_optimizer.shared.settings import normalize_settings
 
 logger = logging.getLogger(__name__)
