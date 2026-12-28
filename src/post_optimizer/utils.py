@@ -57,13 +57,13 @@ from post_optimizer.openrouter import (
     fetch_openrouter_models,
 )
 from post_optimizer.platforms import get_platform_profile
+from post_optimizer.repositories.errors import StorageError
+from post_optimizer.repositories.fs import atomic_write_json
 from post_optimizer.shared.settings import get_default_settings
 from post_optimizer.shared.text import is_free_model_id
 from post_optimizer.storage import (
-    StorageError,
     add_optimization_record,
     add_to_input_history,
-    atomic_write_json,
 )
 
 # Backwards-compatible alias for tests/callers
