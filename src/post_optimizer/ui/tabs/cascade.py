@@ -77,12 +77,8 @@ def render_cascade_tab(
             if isinstance(drafted_content, list)
             else str(drafted_content)
         )
-        st.session_state.platform_id = target_pid
-        st.session_state._pending_input = seed_text
-        deps.persist_current_settings(platform_id=target_pid)
-        SessionStateManager.reset_optimization_state()
-        SessionStateManager.update(
-            optimizing_text=seed_text.strip(),
-            optimization_running=True,
-        )
+        resolved_pid = SessionStateManager.workspace().select_platform(target_pid)
+        SessionStateManager.composer().queue_input_transfer(seed_text)
+        deps.persist_current_settings(platform_id=resolved_pid)
+        SessionStateManager.composer().start_run_for_text(seed_text)
         st.rerun()

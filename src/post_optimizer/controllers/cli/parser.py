@@ -1,16 +1,19 @@
 """ArgumentParser builder for the Post Optimizer CLI."""
 
 import argparse
-from typing import Callable, Mapping, Optional
+from typing import Callable, Collection, Mapping, Optional
 
 from post_optimizer import __version__
 from post_optimizer.constants import (
     DEFAULT_ARABIC_DIALECT,
+    DEFAULT_CAMPAIGN_ANGLE_IDS,
     DEFAULT_PERSONA_ID,
     DEFAULT_REGISTER_PACK_ID,
     DEFAULT_WORKSPACE_ID,
     FACT_VAULT_CATEGORIES,
     GLOSSARY_KINDS,
+    MAX_THREAD_LENGTH,
+    MIN_THREAD_LENGTH,
     WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.controllers.cli.commands import (
@@ -31,12 +34,70 @@ from post_optimizer.platforms import PLATFORM_PROFILES
 
 CommandHandler = Callable[[argparse.Namespace], int]
 
+_KNOWN_CLI_COMMANDS = frozenset(
+    {
+        "workspaces",
+        "packs",
+        "glossary",
+        "facts",
+        "doctor",
+        "validate",
+        "ingest",
+        "generate",
+        "campaign",
+        "cascade",
+        "export",
+        "mcp",
+    }
+)
+
+
+def _bounded_parts(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Invalid integer for --parts: {value!r}") from exc
+    if parsed < MIN_THREAD_LENGTH or parsed > MAX_THREAD_LENGTH:
+        raise argparse.ArgumentTypeError(
+            f"--parts must be between {MIN_THREAD_LENGTH} and {MAX_THREAD_LENGTH} (got {parsed})."
+        )
+    return parsed
+
+
+def _make_csv_validator(
+    allowed: Collection[str], label: str
+) -> Callable[[str], str]:
+    allowed_set = set(allowed)
+    allowed_display = ", ".join(sorted(allowed_set))
+
+    def _validate(value: str) -> str:
+        items = [part.strip() for part in value.split(",") if part.strip()]
+        if not items:
+            raise argparse.ArgumentTypeError(
+                f"{label} must contain at least one valid ID ({allowed_display})."
+            )
+        unknown = [item for item in items if item not in allowed_set]
+        if unknown:
+            raise argparse.ArgumentTypeError(
+                f"Unknown {label} ID(s): {', '.join(unknown)}. Valid: {allowed_display}."
+            )
+        return ",".join(items)
+
+    return _validate
+
+
+_validate_platforms_csv = _make_csv_validator(PLATFORM_PROFILES.keys(), "platform")
+_validate_angles_csv = _make_csv_validator(DEFAULT_CAMPAIGN_ANGLE_IDS, "angle")
+
 
 def build_parser(
     handlers: Optional[Mapping[str, CommandHandler]] = None,
 ) -> argparse.ArgumentParser:
     """Build the top-level CLI `ArgumentParser` wired to `handlers` (or defaults)."""
     h = dict(handlers or {})
+    unknown_handlers = sorted(set(h) - _KNOWN_CLI_COMMANDS)
+    if unknown_handlers:
+        raise ValueError(f"Unknown CLI handler(s): {', '.join(unknown_handlers)}")
 
     parser = argparse.ArgumentParser(
         prog="post-optimizer",
@@ -57,6 +118,7 @@ def build_parser(
     ws_create.add_argument(
         "--platforms",
         default=None,
+        type=_validate_platforms_csv,
         help=f"Comma-separated platform IDs ({', '.join(PLATFORM_PROFILES.keys())})",
     )
     ws_create.add_argument("--persona", default=DEFAULT_PERSONA_ID)
@@ -80,8 +142,11 @@ def build_parser(
     )
     pk_ext.add_argument("--name", required=True, help="Display name for your Personal Dialect Pack")
     pk_ext.add_argument("--pack-id", default=None, help="Optional custom pack ID (slug)")
-    pk_ext.add_argument("--text", default=None, help="Past posts separated by ---")
-    pk_ext.add_argument("--file", default=None, help="Local .txt/.md file containing 3–10 past posts")
+    pk_ext_src = pk_ext.add_mutually_exclusive_group(required=False)
+    pk_ext_src.add_argument("--text", default=None, help="Past posts separated by ---")
+    pk_ext_src.add_argument(
+        "--file", default=None, help="Local .txt/.md file containing 3–10 past posts"
+    )
     pk_ext.add_argument("--platform", default=None, choices=list(PLATFORM_PROFILES.keys()))
     pk_ext.add_argument("--ai", action="store_true", help="Enrich extracted rules & glossary with LLM")
     pk_ext.add_argument(
@@ -167,8 +232,9 @@ def build_parser(
         help="Optional Warmth / Register Dial override for Drift Gate validation",
     )
     v_p.add_argument("--language", default=None, choices=["auto", "en", "ar"])
-    v_p.add_argument("--text", default=None)
-    v_p.add_argument("--file", default=None)
+    v_src = v_p.add_mutually_exclusive_group(required=False)
+    v_src.add_argument("--text", default=None)
+    v_src.add_argument("--file", default=None)
     v_p.add_argument("--banned", default="", help="Extra comma-separated banned phrases")
     v_p.add_argument("--json", action="store_true")
     v_p.set_defaults(func=h.get("validate", cmd_validate))
@@ -195,9 +261,10 @@ def build_parser(
 
     # generate
     g_p = sub.add_parser("generate", help="Generate/optimize a platform-native social post")
-    g_p.add_argument("--text", default=None, help="Raw idea or draft text")
-    g_p.add_argument("--file", default=None, help="Local Markdown/Obsidian/PDF file")
-    g_p.add_argument("--url", default=None, help="Public URL to ingest and draft from")
+    g_src = g_p.add_mutually_exclusive_group(required=False)
+    g_src.add_argument("--text", default=None, help="Raw idea or draft text")
+    g_src.add_argument("--file", default=None, help="Local Markdown/Obsidian/PDF file")
+    g_src.add_argument("--url", default=None, help="Public URL to ingest and draft from")
     g_p.add_argument("--platform", default=None, choices=list(PLATFORM_PROFILES.keys()))
     g_p.add_argument("--workspace", default=DEFAULT_WORKSPACE_ID)
     g_p.add_argument("--persona", default=None)
@@ -221,7 +288,7 @@ def build_parser(
         choices=["dynamic_few_shot", "gepa", "hybrid"],
     )
     g_p.add_argument("--polish-draft", action="store_true")
-    g_p.add_argument("--parts", type=int, default=5)
+    g_p.add_argument("--parts", type=_bounded_parts, default=5)
     g_p.add_argument("--model", default=None)
     g_p.add_argument("--evaluator-model", default=None)
     g_p.add_argument("--adapter", default=None)
@@ -243,14 +310,16 @@ def build_parser(
     c_p = sub.add_parser(
         "campaign", help="Generate a 3-5 angle weekly campaign from one brief or file"
     )
-    c_p.add_argument("--text", default=None)
-    c_p.add_argument("--file", default=None)
-    c_p.add_argument("--url", default=None)
+    c_src = c_p.add_mutually_exclusive_group(required=False)
+    c_src.add_argument("--text", default=None)
+    c_src.add_argument("--file", default=None)
+    c_src.add_argument("--url", default=None)
     c_p.add_argument("--platform", default="linkedin_post", choices=list(PLATFORM_PROFILES.keys()))
     c_p.add_argument("--workspace", default=DEFAULT_WORKSPACE_ID)
     c_p.add_argument(
         "--angles",
         default=None,
+        type=_validate_angles_csv,
         help="Comma-separated angle IDs (educational,customer_story,comparison,direct_offer,behind_the_scenes)",
     )
     c_p.add_argument("--persona", default=None)
@@ -268,7 +337,7 @@ def build_parser(
         default=None,
         choices=["dynamic_few_shot", "gepa", "hybrid"],
     )
-    c_p.add_argument("--parts", type=int, default=5)
+    c_p.add_argument("--parts", type=_bounded_parts, default=5)
     c_p.add_argument("--model", default=None)
     c_p.add_argument("--adapter", default=None)
     c_p.add_argument("--format", default="md", choices=["md", "json"])
@@ -297,10 +366,12 @@ def build_parser(
     cas_p.add_argument(
         "--targets",
         required=True,
+        type=_validate_platforms_csv,
         help="Comma-separated target platform IDs (e.g. linkedin_post,instagram_post)",
     )
-    cas_p.add_argument("--text", default=None)
-    cas_p.add_argument("--file", default=None)
+    cas_src = cas_p.add_mutually_exclusive_group(required=False)
+    cas_src.add_argument("--text", default=None)
+    cas_src.add_argument("--file", default=None)
     cas_p.add_argument("--concept", default="")
     cas_p.add_argument("--workspace", default=DEFAULT_WORKSPACE_ID)
     cas_p.add_argument("--persona", default=None)
@@ -313,7 +384,12 @@ def build_parser(
         choices=["auto", *WARMTH_LEVEL_ORDER],
         help="Warmth / Register Dial level (formal_calm, white_arabic, educated_egyptian, warm_brand, or auto)",
     )
-    cas_p.add_argument("--parts", type=int, default=5)
+    cas_p.add_argument(
+        "--voice-strategy",
+        default=None,
+        choices=["dynamic_few_shot", "gepa", "hybrid"],
+    )
+    cas_p.add_argument("--parts", type=_bounded_parts, default=5)
     cas_p.add_argument("--model", default=None)
     cas_p.add_argument("--adapter", default=None)
     cas_p.add_argument(

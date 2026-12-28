@@ -365,10 +365,10 @@ def ingest_pdf_bytes(
 
     if not text:
         try:
-            import fitz  # type: ignore[import-not-found]
+            import fitz
 
-            doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-            pages = [page.get_text("text") or "" for page in doc]
+            with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+                pages = [page.get_text("text") or "" for page in doc]
             text = "\n\n".join(p.strip() for p in pages if p.strip())
             if text:
                 extractor_used = "fitz"

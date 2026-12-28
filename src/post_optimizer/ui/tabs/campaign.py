@@ -70,8 +70,8 @@ def render_campaign_tab(
 
     if campaign_load is not None:
         target_pid, drafted_content = campaign_load
-        st.session_state.platform_id = target_pid
-        deps.persist_current_settings(platform_id=target_pid)
+        resolved_pid = SessionStateManager.workspace().select_platform(target_pid)
+        deps.persist_current_settings(platform_id=resolved_pid)
         SessionStateManager.reset_optimization_state()
         st.session_state.best_content = drafted_content
         st.session_state.candidate_content = drafted_content
@@ -80,7 +80,9 @@ def render_campaign_tab(
             if st.session_state.get("campaign_plan")
             else ""
         )
-        st.session_state._pending_input = st.session_state.optimizing_text
+        SessionStateManager.composer().queue_input_transfer(
+            st.session_state.optimizing_text
+        )
         st.session_state.steer_notice = (
             "Loaded campaign angle into Content Studio Preview. You can now edit, steer, or Cascade it."
         )

@@ -10,12 +10,19 @@ from post_optimizer.repositories.sqlite.connection import now_str
 
 
 class SqliteVoiceProfileRepository:
-    def __init__(self, tx: Callable[[], ContextManager[sqlite3.Connection]]) -> None:
+    def __init__(
+        self,
+        tx: Callable[[], ContextManager[sqlite3.Connection]],
+        ensure_default_workspace: Optional[Callable[[sqlite3.Connection], None]] = None,
+    ) -> None:
         self._tx = tx
+        self._ensure_default_workspace = ensure_default_workspace
 
     def upsert_voice_profile(self, profile: VoiceProfileRecord) -> VoiceProfileRecord:
         now = profile.updated_at or now_str()
         with self._tx() as conn:
+            if self._ensure_default_workspace is not None:
+                self._ensure_default_workspace(conn)
             conn.execute(
                 """
                 INSERT INTO voice_profiles (

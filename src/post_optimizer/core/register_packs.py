@@ -13,7 +13,6 @@ from post_optimizer.models import RegisterPack
 from post_optimizer.repositories.register_pack_store import (
     BUNDLED_REGISTER_PACKS_DIR,
     delete_custom_register_pack_files,
-    iter_pack_files,
     load_register_pack_file,
     slugify_pack_id,
     validate_pack_id,
@@ -33,9 +32,6 @@ from post_optimizer.repositories.register_pack_store import (
 from post_optimizer.repositories.register_pack_store import (
     save_custom_register_pack as _store_save_custom_register_pack,
 )
-
-# Backwards-compatible private alias
-_iter_pack_files = iter_pack_files
 
 
 def _effective_custom_dir(custom_dir: Optional[str]) -> str:
@@ -135,11 +131,14 @@ def get_platform_register_shift(pack: RegisterPack, platform_id: str) -> str:
     return (pack.platform_register_shifts.get(resolved) or "").strip()
 
 
-def _prompt_warmth_label(warmth_id: str, dialect: str) -> str:
+def prompt_warmth_label(warmth_id: str, dialect: str) -> str:
     """Avoid leaking 'egyptian' into non-Egyptian Register Pack prompts while preserving Egyptian IDs."""
     if warmth_id == "educated_egyptian" and dialect != "egyptian_colloquial":
         return "educated_colloquial"
     return warmth_id
+
+
+_prompt_warmth_label = prompt_warmth_label
 
 
 def format_register_pack_context(
@@ -149,7 +148,7 @@ def format_register_pack_context(
 ) -> str:
     """Format active Register Pack directives, platform tone shift, and code-switching policy for prompt injection."""
     effective_warmth = (warmth_override or "").strip() or pack.warmth_level
-    prompt_warmth = _prompt_warmth_label(effective_warmth, pack.dialect)
+    prompt_warmth = prompt_warmth_label(effective_warmth, pack.dialect)
     lines: List[str] = [
         f"Active Register Pack: {pack.name} (id={pack.id}, warmth={prompt_warmth})."
     ]
@@ -180,5 +179,6 @@ __all__ = [
     "list_register_packs",
     "get_register_pack",
     "get_platform_register_shift",
+    "prompt_warmth_label",
     "format_register_pack_context",
 ]

@@ -81,9 +81,10 @@ def _dialect_display_label(dialect: str) -> str:
 
 
 # Repeated stiff MSA relative pronouns (with optional Arabic proclitics و/ف/ب/ل)
-_MSA_RELATIVE_RE = re.compile(
+MSA_RELATIVE_RE = re.compile(
     rf"(?<![\u0621-\u064A])(?:[وفب]?ال{_DIAC_OPT}(?:ذ{_DIAC_OPT}ي|ت{_DIAC_OPT}ي)|لل{_DIAC_OPT}(?:ذ{_DIAC_OPT}ي|ت{_DIAC_OPT}ي))(?![\u0621-\u064A])"
 )
+_MSA_RELATIVE_RE = MSA_RELATIVE_RE
 
 # Compact built-in reference snippets for the pure-Python Character 4-gram dialect model.
 _BUILTIN_EGYPTIAN_SNIPPETS: Tuple[str, ...] = (
@@ -152,7 +153,7 @@ def count_arabic_letters(text: str) -> int:
     return len(_ARABIC_LETTER_RE.findall(normalized))
 
 
-def _compile_arabic_tolerant_pattern(raw_pattern: str) -> re.Pattern[str]:
+def compile_arabic_tolerant_pattern(raw_pattern: str) -> re.Pattern[str]:
     """
     Compile a pattern string with:
     - Bounded wildcard support: `.*` becomes `[^\\n]{1,60}?` so it never spans whole posts.
@@ -242,6 +243,9 @@ def _compile_arabic_tolerant_pattern(raw_pattern: str) -> re.Pattern[str]:
     else:
         suffix = ""
     return re.compile(f"{prefix}{body}{suffix}", re.IGNORECASE)
+
+
+_compile_arabic_tolerant_pattern = compile_arabic_tolerant_pattern
 
 
 class CharNgramDialectClassifier:

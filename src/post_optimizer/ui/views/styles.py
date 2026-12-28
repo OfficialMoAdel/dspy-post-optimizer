@@ -8,6 +8,7 @@ import streamlit as st
 
 from post_optimizer.constants import (
     DEFAULT_WORKSPACE_ID,
+    ERROR_SAVE_CATEGORIES,
 )
 from post_optimizer.models import (
     CategoryConfig,
@@ -355,15 +356,22 @@ def render_category_management(
         )
         if st.button("Add category", key=f"add_cat_btn_{workspace_id}_{platform.id}"):
             if cat_name.strip():
-                categories.append(
+                updated_list = list(categories)
+                updated_list.append(
                     CategoryConfig(
                         name=cat_name.strip(),
                         description=cat_desc.strip(),
                         weight=cat_weight,
                     )
                 )
-                save_all_platform_categories(all_cats, workspace_id=workspace_id)
-                st.rerun()
+                updated_all = {**all_cats, platform.id: updated_list}
+                try:
+                    save_all_platform_categories(updated_all, workspace_id=workspace_id)
+                except Exception as exc:
+                    st.error(f"{ERROR_SAVE_CATEGORIES}: {exc}")
+                else:
+                    st.session_state.platform_categories = updated_all
+                    st.rerun()
 
     if categories:
         for i, cat in enumerate(categories):
@@ -382,9 +390,15 @@ def render_category_management(
                     key=f"del_{workspace_id}_{platform.id}_{i}",
                     help="Delete category",
                 ):
-                    categories.pop(i)
-                    save_all_platform_categories(all_cats, workspace_id=workspace_id)
-                    st.rerun()
+                    updated_list = [c for idx, c in enumerate(categories) if idx != i]
+                    updated_all = {**all_cats, platform.id: updated_list}
+                    try:
+                        save_all_platform_categories(updated_all, workspace_id=workspace_id)
+                    except Exception as exc:
+                        st.error(f"{ERROR_SAVE_CATEGORIES}: {exc}")
+                    else:
+                        st.session_state.platform_categories = updated_all
+                        st.rerun()
     else:
         st.warning("Add at least one category to enable generation.")
 
@@ -410,6 +424,7 @@ def render_route_recommendation(rec: Optional[RouteRecommendation]) -> Optional[
                 unsafe_allow_html=True,
             )
 
+        chosen_anchor: Optional[str] = None
         c1, c2 = st.columns([2, 1])
         with c1:
             if st.button(
@@ -417,9 +432,10 @@ def render_route_recommendation(rec: Optional[RouteRecommendation]) -> Optional[
                 key="apply_route_anchor",
                 width="stretch",
             ):
-                return rec.recommended_anchor
+                chosen_anchor = rec.recommended_anchor
         with c2:
             if st.button("Dismiss", key="dismiss_route", width="stretch"):
                 st.session_state.route_recommendation = None
                 st.rerun()
+        return chosen_anchor
     return None

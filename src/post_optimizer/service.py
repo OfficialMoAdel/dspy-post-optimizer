@@ -56,7 +56,7 @@ from post_optimizer.services.workspaces import (
     resolve_workspace,
 )
 
-# Backwards-compatible internal aliases
+# Internal delegation aliases (note: `_resolve_runtime_defaults` and `_prepare_style_and_voice` use keyword-only parameters)
 _resolve_workspace = resolve_workspace
 _resolve_runtime_defaults = resolve_runtime_defaults
 _build_debug_context = build_debug_context

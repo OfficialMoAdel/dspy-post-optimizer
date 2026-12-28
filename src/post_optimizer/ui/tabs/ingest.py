@@ -3,6 +3,7 @@
 import streamlit as st
 
 from post_optimizer.ui.runtime_config import StudioRuntimeConfig
+from post_optimizer.ui.session_state_manager import SessionStateManager
 from post_optimizer.ui.views.ingest import render_ingest_panel
 
 
@@ -15,11 +16,11 @@ def render_ingest_section(cfg: StudioRuntimeConfig) -> None:
         pricing_map=cfg.pricing_map,
     )
     if ingest_for_studio:
-        st.session_state._pending_input = ingest_for_studio
+        SessionStateManager.composer().queue_input_transfer(ingest_for_studio)
         st.session_state.steer_notice = "Loaded imported brief into the Studio composer."
         st.rerun()
     if ingest_for_campaign:
-        st.session_state._pending_campaign_brief = ingest_for_campaign
+        SessionStateManager.composer().queue_campaign_brief_transfer(ingest_for_campaign)
         st.session_state.steer_notice = (
             "Sent imported brief to the Weekly Campaign tab."
         )

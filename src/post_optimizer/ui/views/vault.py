@@ -45,10 +45,22 @@ def render_fact_vault_tab(
         "workspace is grounded in these facts and hard-checked by PostValidator."
     )
 
+    # Apply pre-widget form resets queued after a successful save (safe in Streamlit)
+    if st.session_state.pop(f"_clear_fv_form_{workspace.id}", False):
+        st.session_state[f"fv_content_{workspace.id}"] = ""
+        st.session_state[f"fv_banned_{workspace.id}"] = ""
+    if st.session_state.pop(f"_clear_gl_form_{workspace.id}", False):
+        st.session_state[f"gl_source_{workspace.id}"] = ""
+        st.session_state[f"gl_target_{workspace.id}"] = ""
+        st.session_state[f"gl_variants_{workspace.id}"] = ""
+
     all_banned: List[str] = []
+    seen_banned: set[str] = set()
     for entry in facts:
         for bp in entry.banned_phrases:
-            if bp.lower() not in {x.lower() for x in all_banned}:
+            low = bp.lower()
+            if low not in seen_banned:
+                seen_banned.add(low)
                 all_banned.append(bp)
 
     st.caption(
@@ -85,17 +97,29 @@ def render_fact_vault_tab(
             width="stretch",
         ):
             parsed_banned = parse_banned_phrases_text(banned_raw)
-            if content.strip() or parsed_banned:
-                upsert_fact(
-                    FactVaultEntry(
-                        workspace_id=workspace.id,
-                        category=category,
-                        content=content.strip(),
-                        banned_phrases=parsed_banned,
-                    )
+            clean_content = content.strip()
+            if clean_content or parsed_banned:
+                norm_banned = tuple(sorted(b.lower() for b in parsed_banned))
+                is_dup = any(
+                    f.category == category
+                    and f.content.strip().lower() == clean_content.lower()
+                    and tuple(sorted(b.lower() for b in f.banned_phrases)) == norm_banned
+                    for f in facts
                 )
-                st.session_state.fact_vault_entries = list_facts(workspace.id)
-                st.rerun()
+                if is_dup:
+                    st.info("An identical Fact Vault entry already exists.")
+                else:
+                    upsert_fact(
+                        FactVaultEntry(
+                            workspace_id=workspace.id,
+                            category=category,
+                            content=clean_content,
+                            banned_phrases=parsed_banned,
+                        )
+                    )
+                    st.session_state.fact_vault_entries = list_facts(workspace.id)
+                    st.session_state[f"_clear_fv_form_{workspace.id}"] = True
+                    st.rerun()
             else:
                 st.warning("Enter verified facts or at least one banned phrase before saving.")
 
@@ -189,18 +213,30 @@ def render_fact_vault_tab(
             key=f"gl_save_btn_{workspace.id}",
             width="stretch",
         ):
-            if g_source.strip() and g_target.strip():
+            clean_src = g_source.strip()
+            clean_tgt = g_target.strip()
+            if clean_src and clean_tgt:
+                existing_gl = next(
+                    (
+                        item
+                        for item in ws_glossary
+                        if item.source.strip().lower() == clean_src.lower()
+                    ),
+                    None,
+                )
                 upsert_glossary_entry(
                     GlossaryEntry(
+                        id=existing_gl.id if existing_gl is not None else None,
                         workspace_id=workspace.id,
-                        source=g_source.strip(),
-                        target=g_target.strip(),
+                        source=clean_src,
+                        target=clean_tgt,
                         variants=parse_banned_phrases_text(g_variants_raw),
                         kind=g_kind,  # type: ignore[arg-type]
                         priority=g_priority,
                     )
                 )
                 st.session_state.glossary_entries = list_glossary(workspace.id)
+                st.session_state[f"_clear_gl_form_{workspace.id}"] = True
                 st.rerun()
             else:
                 st.warning("Enter both source and target terms before saving.")
@@ -216,8 +252,9 @@ def render_fact_vault_tab(
                 with st.container(border=True):
                     c_info, c_del = st.columns([4.5, 0.8])
                     with c_info:
+                        safe_source = item.source.replace("`", "'")
                         st.markdown(
-                            f"**[{item.priority}]** `{html.escape(item.source)}` → "
+                            f"**[{item.priority}]** `{safe_source}` → "
                             f"**{html.escape(item.target)}** *({item.kind})*"
                         )
                         if item.variants:
@@ -240,6 +277,10 @@ def render_fact_vault_tab(
                 expanded=False,
             ):
                 for item in register_pack.glossary[:15]:
-                    st.caption(
+                    st.text(
                         f"[{item.priority}] {item.source} → {item.target} ({item.kind})"
+                    )
+                if len(register_pack.glossary) > 15:
+                    st.caption(
+                        f"Showing first 15 of {len(register_pack.glossary)} pack defaults."
                     )

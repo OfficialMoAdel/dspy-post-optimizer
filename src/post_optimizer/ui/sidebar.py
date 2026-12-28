@@ -17,7 +17,7 @@ from post_optimizer.constants import (
     WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.lm_factory import get_available_adapters
-from post_optimizer.models import ModelPricing, Workspace
+from post_optimizer.models import ModelPricing
 from post_optimizer.platforms import (
     ARABIC_DIALECT_PRESETS,
     PERSONA_PRESETS,
@@ -31,18 +31,18 @@ from post_optimizer.services.diagnostics import get_storage_status
 from post_optimizer.services.packs import list_packs as list_register_packs
 from post_optimizer.services.runs import export_all_json as export_database_json
 from post_optimizer.services.workspaces import (
+    create_workspace,
     delete_workspace,
     get_workspace,
     list_workspaces,
     upsert_workspace,
 )
-from post_optimizer.shared.text import slugify_workspace_id
 from post_optimizer.ui.runtime_config import StudioRuntimeConfig, UiRuntimeDeps
 from post_optimizer.ui.session_state_manager import SessionStateManager
 from post_optimizer.ui.views.styles import render_category_management
 
 
-def _safe_index(value: str, mapping: dict) -> int:
+def _safe_index(value: str, mapping: Dict[str, str]) -> int:
     values = list(mapping.values())
     return values.index(value) if value in values else 0
 
@@ -54,30 +54,45 @@ def render_sidebar_configuration(deps: UiRuntimeDeps) -> StudioRuntimeConfig:
 
         # Workspace Switcher (multi-brand / client isolation)
         workspaces = list_workspaces()
+        if not workspaces:
+            st.error("No workspaces available in storage.")
+            st.stop()
         ws_by_id = {w.id: w for w in workspaces}
         current_ws_id = st.session_state.get(
             "active_workspace_id", DEFAULT_WORKSPACE_ID
         )
         if current_ws_id not in ws_by_id:
-            current_ws_id = workspaces[0].id
-            st.session_state.active_workspace_id = current_ws_id
+            fallback_ws = ws_by_id.get(DEFAULT_WORKSPACE_ID) or workspaces[0]
+            deps.switch_active_workspace(fallback_ws)
+            st.rerun()
 
         ws_ids = list(ws_by_id.keys())
+        pending_ws_id = st.session_state.pop("_pending_workspace_id", None)
+        if pending_ws_id and pending_ws_id in ws_by_id:
+            st.session_state["workspace_switcher_select"] = pending_ws_id
+            current_ws_id = pending_ws_id
+        elif (
+            "workspace_switcher_select" not in st.session_state
+            or st.session_state["workspace_switcher_select"] not in ws_by_id
+        ):
+            st.session_state["workspace_switcher_select"] = current_ws_id
+
         selected_ws_id = (
             st.selectbox(
                 "Workspace",
                 options=ws_ids,
-                index=ws_ids.index(current_ws_id),
                 format_func=lambda wid: ws_by_id[wid].name,
                 key="workspace_switcher_select",
             )
             or current_ws_id
         )
+        if selected_ws_id not in ws_by_id:
+            selected_ws_id = current_ws_id
         if selected_ws_id != current_ws_id:
             deps.switch_active_workspace(ws_by_id[selected_ws_id])
             st.rerun()
 
-        active_workspace = ws_by_id[selected_ws_id]
+        active_workspace = ws_by_id.get(selected_ws_id) or ws_by_id[current_ws_id]
 
         with st.expander("Manage workspaces", expanded=False):
             new_ws_name = st.text_input(
@@ -92,23 +107,14 @@ def render_sidebar_configuration(deps: UiRuntimeDeps) -> StudioRuntimeConfig:
             ):
                 clean_name = new_ws_name.strip()
                 if clean_name:
-                    new_id = slugify_workspace_id(clean_name)
-                    suffix = 2
-                    base_id = new_id
-                    while new_id in ws_by_id:
-                        new_id = f"{base_id}_{suffix}"
-                        suffix += 1
-                    created = upsert_workspace(
-                        Workspace(
-                            id=new_id,
-                            name=clean_name,
-                            active_platforms=list(st.session_state.active_platforms),
-                            default_persona=st.session_state.persona_id,
-                            default_dialect=st.session_state.arabic_dialect,
-                            default_register_pack=st.session_state.get(
-                                "register_pack_id", DEFAULT_REGISTER_PACK_ID
-                            ),
-                        )
+                    created = create_workspace(
+                        clean_name,
+                        active_platforms=list(st.session_state.active_platforms),
+                        default_persona=st.session_state.persona_id,
+                        default_dialect=st.session_state.arabic_dialect,
+                        default_register_pack=st.session_state.get(
+                            "register_pack_id", DEFAULT_REGISTER_PACK_ID
+                        ),
                     )
                     deps.switch_active_workspace(created)
                     st.rerun()
@@ -116,10 +122,15 @@ def render_sidebar_configuration(deps: UiRuntimeDeps) -> StudioRuntimeConfig:
                     st.warning("Enter a workspace name first.")
 
             if active_workspace.id != DEFAULT_WORKSPACE_ID:
+                confirm_delete = st.checkbox(
+                    f"Confirm deleting '{active_workspace.name}'",
+                    key=f"confirm_delete_ws_{active_workspace.id}",
+                )
                 if st.button(
                     f"Delete '{active_workspace.name}'",
                     key="delete_active_workspace_btn",
                     width="stretch",
+                    disabled=not confirm_delete,
                 ):
                     delete_workspace(active_workspace.id)
                     fallback_ws = get_workspace(DEFAULT_WORKSPACE_ID) or list_workspaces()[0]
@@ -152,10 +163,11 @@ def render_sidebar_configuration(deps: UiRuntimeDeps) -> StudioRuntimeConfig:
         active_platform = get_platform_profile(new_platform_id)
 
         if new_platform_id != st.session_state.platform_id:
-            st.session_state.platform_id = new_platform_id
-            st.session_state.active_platforms = new_active
+            resolved_pid = SessionStateManager.workspace().select_platform(
+                new_platform_id, active_platforms=new_active
+            )
             deps.persist_current_settings(
-                platform_id=new_platform_id, active_platforms=new_active
+                platform_id=resolved_pid, active_platforms=st.session_state.active_platforms
             )
             SessionStateManager.reset_optimization_state()
             st.rerun()
@@ -335,7 +347,9 @@ def render_sidebar_configuration(deps: UiRuntimeDeps) -> StudioRuntimeConfig:
                 )
             with refresh_col:
                 if st.button("🔄", help="Refresh OpenRouter models list"):
-                    deps.cached_openrouter_catalog.clear()
+                    clear_fn = getattr(deps.cached_openrouter_catalog, "clear", None)
+                    if callable(clear_fn):
+                        clear_fn()
                     st.rerun()
 
             available_models, pricing_map = deps.fetch_catalog_and_pricing(
@@ -440,7 +454,7 @@ def render_sidebar_configuration(deps: UiRuntimeDeps) -> StudioRuntimeConfig:
                 )
                 st.download_button(
                     "Export all data (JSON)",
-                    data=export_database_json(),
+                    data=export_database_json,
                     file_name="post_optimizer_backup.json",
                     mime="application/json",
                     key="export_db_json_sidebar_btn",

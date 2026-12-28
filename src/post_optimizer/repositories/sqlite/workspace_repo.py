@@ -4,8 +4,9 @@ import json
 import sqlite3
 from typing import Any, Callable, ContextManager, List, Optional
 
-from post_optimizer.constants import DEFAULT_WORKSPACE_ID
+from post_optimizer.constants import DEFAULT_ACTIVE_PLATFORMS, DEFAULT_WORKSPACE_ID
 from post_optimizer.models import Workspace
+from post_optimizer.repositories.errors import StorageError
 from post_optimizer.repositories.sqlite.connection import now_str
 
 
@@ -53,7 +54,9 @@ class SqliteWorkspaceRepository:
 
     def upsert_workspace(self, workspace: Workspace) -> Workspace:
         created_at = workspace.created_at or now_str()
-        platforms_json = json.dumps(list(workspace.active_platforms), ensure_ascii=False)
+        platforms = list(workspace.active_platforms) or list(DEFAULT_ACTIVE_PLATFORMS)
+        pack_id = str(workspace.default_register_pack or "").strip()
+        platforms_json = json.dumps(platforms, ensure_ascii=False)
         with self._tx() as conn:
             conn.execute(
                 """
@@ -74,15 +77,21 @@ class SqliteWorkspaceRepository:
                     platforms_json,
                     workspace.default_persona,
                     workspace.default_dialect,
-                    str(workspace.default_register_pack or ""),
+                    pack_id,
                     created_at,
                 ),
             )
-        return workspace.model_copy(update={"created_at": created_at})
+        return workspace.model_copy(
+            update={
+                "active_platforms": platforms,
+                "default_register_pack": pack_id,
+                "created_at": created_at,
+            }
+        )
 
     def delete_workspace(self, workspace_id: str) -> bool:
         if workspace_id == DEFAULT_WORKSPACE_ID:
-            return False
+            raise StorageError("Cannot delete the default workspace.")
         with self._tx() as conn:
             cur = conn.execute("DELETE FROM workspaces WHERE id = ?", (workspace_id,))
             return cur.rowcount > 0

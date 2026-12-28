@@ -1,7 +1,7 @@
 """Auto-Voice nudge banner, run outcome feedback bar, and saved optimization history view."""
 
 
-from typing import List, Optional, Union
+from typing import Callable, List, Optional, Union
 
 import streamlit as st
 
@@ -127,9 +127,14 @@ def render_saved_results_history(
     records: List[OptimizationRecord],
     export_json_str: Optional[str] = None,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
+    *,
+    export_json_factory: Optional[Callable[[], str]] = None,
 ) -> None:
     """Filterable, searchable, paginated history browser with real-world outcome tags & published edits."""
-    if not records and not export_json_str:
+    export_data: Optional[Union[str, Callable[[], str]]] = (
+        export_json_str if export_json_str is not None else export_json_factory
+    )
+    if not records and export_data is None:
         return
     st.divider()
     with st.expander(f"Saved winning results ({len(records)})", expanded=False):
@@ -157,19 +162,19 @@ def render_saved_results_history(
                 key="history_platform_filter",
             )
         with f_col3:
-            if export_json_str:
+            if export_data is not None:
                 st.write("")
                 st.write("")
                 st.download_button(
                     "Export JSON",
-                    data=export_json_str,
+                    data=export_data,
                     file_name="post_optimizer_backup.json",
                     mime="application/json",
                     key="export_db_json_history_btn",
                     width="stretch",
                 )
 
-        filtered = []
+        filtered: List[OptimizationRecord] = []
         for rec in records:
             pid = rec.platform_id or rec.mode
             if selected_plat != "all" and pid != selected_plat:
@@ -196,18 +201,20 @@ def render_saved_results_history(
         st.caption(f"Showing {len(filtered)} of {len(records)} saved run(s).")
         page_size = 15
         total_pages = max(1, (len(filtered) + page_size - 1) // page_size)
-        page = (
-            st.number_input(
+        if total_pages > 1:
+            raw_page = int(st.session_state.get("history_page_num", 1) or 1)
+            clamped_page = max(1, min(total_pages, raw_page))
+            st.session_state["history_page_num"] = clamped_page
+            page = st.number_input(
                 "Page",
                 min_value=1,
                 max_value=total_pages,
-                value=1,
                 step=1,
                 key="history_page_num",
             )
-            if total_pages > 1
-            else 1
-        )
+        else:
+            st.session_state["history_page_num"] = 1
+            page = 1
         start_idx = (int(page) - 1) * page_size
         page_items = filtered[start_idx : start_idx + page_size]
 
@@ -289,11 +296,18 @@ def render_saved_results_history(
                             )
                         )
                     )
+                    edit_key = f"hist_human_edit_{rec_key}"
+                    sync_key = f"_hist_human_edit_src_{rec_key}"
+                    if (
+                        st.session_state.get(sync_key) != default_published
+                        or edit_key not in st.session_state
+                    ):
+                        st.session_state[sync_key] = default_published
+                        st.session_state[edit_key] = default_published
                     published_val = st.text_area(
                         "Published / manually edited version (trains your real voice)",
-                        value=default_published,
                         height=110,
-                        key=f"hist_human_edit_{rec_key}",
+                        key=edit_key,
                     )
                     if st.button(
                         "Save published version",

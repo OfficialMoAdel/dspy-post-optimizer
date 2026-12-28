@@ -376,6 +376,8 @@ class OptimizationOutcome(BaseModel):
     early_stopped: bool = False
     error_count: int = 0
     last_error: str = ""
+    execution_mode: Literal["single_shot", "iterative"] = "iterative"
+    strategy_label: str = ""
 
 
 class OptimizationRecord(BaseModel):

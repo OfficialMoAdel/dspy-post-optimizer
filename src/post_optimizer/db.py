@@ -85,11 +85,14 @@ class Database:
             ensure_default_workspace=self._ensure_default_workspace_conn,
             valid_adapters_provider=lambda: set(get_available_adapters().values()),
         )
-        self.voice_profiles = SqliteVoiceProfileRepository(tx=self.transaction)
+        self.voice_profiles = SqliteVoiceProfileRepository(
+            tx=self.transaction,
+            ensure_default_workspace=self._ensure_default_workspace_conn,
+        )
         self.exporter = SqliteExportRepository(tx=self.transaction)
 
         if ensure_schema:
-            self._conn_mgr._ensure_initialized_once()
+            self._conn_mgr.ensure_initialized()
 
     def _connect(self, *, set_wal: bool = False) -> sqlite3.Connection:
         return self._conn_mgr.default_connect(set_wal=set_wal)
@@ -270,8 +273,6 @@ class Database:
     # ------------------------------------------------------------------
 
     def upsert_voice_profile(self, profile: VoiceProfileRecord) -> VoiceProfileRecord:
-        with self.transaction() as conn:
-            self._ensure_default_workspace_conn(conn)
         return self.voice_profiles.upsert_voice_profile(profile)
 
     def list_voice_profiles(

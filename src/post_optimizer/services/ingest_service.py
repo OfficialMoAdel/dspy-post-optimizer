@@ -1,5 +1,6 @@
 """Content Ingest service (URL / local file / uploaded bytes / Markdown + Fact Vault save)."""
 
+import os
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
@@ -20,6 +21,39 @@ from post_optimizer.services.workspaces import (
     resolve_runtime_defaults,
     resolve_workspace,
 )
+
+ALLOWED_INGEST_EXTENSIONS = frozenset({".md", ".markdown", ".txt", ".pdf"})
+ALLOWED_INGEST_ROOTS_ENV = "POST_OPTIMIZER_ALLOWED_INGEST_ROOTS"
+
+
+def _validate_local_ingest_path(raw_path: str) -> Path:
+    """Validate local file path existence, extension allowlist, and optional root allowlist."""
+    p = Path(raw_path.strip()).expanduser()
+    if not p.is_file():
+        raise IngestError(f"File not found: {p}")
+
+    ext = p.suffix.lower()
+    if ext not in ALLOWED_INGEST_EXTENSIONS:
+        raise IngestError(
+            f"Unsupported file type '{p.suffix or 'none'}'. "
+            f"Allowed: {', '.join(sorted(ALLOWED_INGEST_EXTENSIONS))}."
+        )
+
+    raw_roots = (os.environ.get(ALLOWED_INGEST_ROOTS_ENV) or "").strip()
+    if raw_roots:
+        resolved = p.resolve()
+        allowed_roots = [
+            Path(r.strip()).expanduser().resolve()
+            for r in raw_roots.split(os.pathsep)
+            if r.strip()
+        ]
+        if allowed_roots and not any(
+            resolved == root or root in resolved.parents for root in allowed_roots
+        ):
+            raise IngestError(
+                f"Access denied: '{p.name}' is outside allowed ingest roots ({ALLOWED_INGEST_ROOTS_ENV})."
+            )
+    return p
 
 
 def ingest_source(
@@ -61,9 +95,7 @@ def ingest_source(
             )
         result = ingest_uploaded_file(uploaded_filename or filename, uploaded_bytes)
     elif file_path and file_path.strip():
-        p = Path(file_path.strip()).expanduser()
-        if not p.is_file():
-            raise IngestError(f"File not found: {p}")
+        p = _validate_local_ingest_path(file_path)
         if p.stat().st_size > max_file_bytes:
             raise IngestError(
                 f"File '{p.name}' exceeds {max_file_bytes // (1024 * 1024)} MiB limit."

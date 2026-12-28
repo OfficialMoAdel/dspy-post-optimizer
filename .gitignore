@@ -11,9 +11,10 @@ __pycache__/
 *.egg-info/
 .ruff_cache/
 .pytest_cache/
-.mypy_cache
-
+.mypy_cache/
+.opencodereview
 # Local app data & compiled GEPA profiles
 data/
 space.md
 PLAN.md
+*.log

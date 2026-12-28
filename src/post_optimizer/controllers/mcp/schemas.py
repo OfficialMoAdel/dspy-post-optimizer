@@ -17,6 +17,8 @@ SERVER_NAME = "post-optimizer"
 _PLATFORM_ENUM = list(PLATFORM_PROFILES.keys())
 _WARMTH_ENUM = ["auto", *WARMTH_LEVEL_ORDER]
 
+_VOICE_STRATEGY_ENUM = ["dynamic_few_shot", "gepa", "hybrid"]
+
 MCP_TOOLS: List[Dict[str, Any]] = [
     {
         "name": "list_workspaces",
@@ -51,7 +53,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "workspace_id": {"type": "string", "default": DEFAULT_WORKSPACE_ID},
                 "category": {
                     "type": "string",
-                    "enum": FACT_VAULT_CATEGORIES,
+                    "enum": list(FACT_VAULT_CATEGORIES),
                     "default": FACT_VAULT_CATEGORIES[0],
                 },
                 "content": {
@@ -136,8 +138,8 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "input_text": {"type": "string", "description": "Raw idea, notes, or draft."},
                 "platform_id": {
                     "type": "string",
-                    "enum": _PLATFORM_ENUM,
-                    "default": "x_single",
+                    "enum": list(_PLATFORM_ENUM),
+                    "description": "Platform ID (defaults to active workspace or settings platform).",
                 },
                 "workspace_id": {"type": "string", "default": DEFAULT_WORKSPACE_ID},
                 "persona_id": {"type": "string"},
@@ -152,7 +154,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 },
                 "voice_strategy": {
                     "type": "string",
-                    "enum": ["dynamic_few_shot", "gepa", "hybrid"],
+                    "enum": list(_VOICE_STRATEGY_ENUM),
                 },
                 "polish_draft": {"type": "boolean", "default": False},
                 "target_parts": {"type": "integer", "minimum": 2, "maximum": 10, "default": 5},
@@ -182,7 +184,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                     "type": "array",
                     "items": {
                         "type": "string",
-                        "enum": DEFAULT_CAMPAIGN_ANGLE_IDS,
+                        "enum": list(DEFAULT_CAMPAIGN_ANGLE_IDS),
                     },
                 },
                 "persona_id": {"type": "string"},
@@ -190,6 +192,10 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "arabic_dialect": {"type": "string"},
                 "register_pack_id": {"type": "string"},
                 "warmth_level": {"type": "string", "enum": _WARMTH_ENUM},
+                "voice_strategy": {
+                    "type": "string",
+                    "enum": list(_VOICE_STRATEGY_ENUM),
+                },
                 "target_parts": {"type": "integer", "minimum": 2, "maximum": 10, "default": 5},
             },
             "required": ["source_brief"],
@@ -221,6 +227,10 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "arabic_dialect": {"type": "string"},
                 "register_pack_id": {"type": "string"},
                 "warmth_level": {"type": "string", "enum": _WARMTH_ENUM},
+                "voice_strategy": {
+                    "type": "string",
+                    "enum": list(_VOICE_STRATEGY_ENUM),
+                },
                 "target_parts": {"type": "integer", "minimum": 2, "maximum": 10, "default": 5},
             },
             "required": ["anchor_content", "source_platform_id", "target_platform_ids"],
@@ -259,7 +269,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "source": {"type": "string"},
                 "target": {"type": "string"},
                 "variants": {"type": "array", "items": {"type": "string"}},
-                "kind": {"type": "string", "enum": GLOSSARY_KINDS, "default": "prefer_arabic"},
+                "kind": {"type": "string", "enum": list(GLOSSARY_KINDS), "default": "prefer_arabic"},
                 "priority": {"type": "integer", "minimum": 1, "maximum": 100, "default": 75},
             },
             "required": ["source", "target"],

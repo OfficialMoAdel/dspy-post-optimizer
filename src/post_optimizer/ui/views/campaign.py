@@ -7,6 +7,7 @@ from typing import List, Optional, Tuple, Union
 import streamlit as st
 
 from post_optimizer.constants import (
+    CAMPAIGN_MAX_ANGLES,
     CAMPAIGN_MIN_ANGLES,
     DEFAULT_CAMPAIGN_ANGLE_IDS,
 )
@@ -25,9 +26,9 @@ from post_optimizer.shared.text import (
     is_rtl_text,
 )
 from post_optimizer.ui.html_renderers import (
+    pack_highlight_kwargs,
     render_ai_slop_highlighted_html,
 )
-from post_optimizer.ui.views.preview import _pack_highlight_kwargs
 
 
 def render_campaign_generator_tab(
@@ -81,9 +82,10 @@ def render_campaign_generator_tab(
     with c_angles:
         all_angle_ids = list(CAMPAIGN_ANGLE_PRESETS.keys())
         selected_angles = st.multiselect(
-            f"Weekly angles (pick {CAMPAIGN_MIN_ANGLES}–5)",
+            f"Weekly angles (pick {CAMPAIGN_MIN_ANGLES}–{CAMPAIGN_MAX_ANGLES})",
             options=all_angle_ids,
             default=list(DEFAULT_CAMPAIGN_ANGLE_IDS),
+            max_selections=CAMPAIGN_MAX_ANGLES,
             format_func=lambda aid: (
                 f"{CAMPAIGN_ANGLE_PRESETS[aid].label} ({CAMPAIGN_ANGLE_PRESETS[aid].arabic_label})"
             ),
@@ -139,6 +141,9 @@ def render_campaign_generator_tab(
                 width="stretch",
             )
 
+        camp_hl_kwargs = pack_highlight_kwargs(
+            register_pack, warmth_level=warmth_level, language=language
+        )
         for idx, item in enumerate(campaign_plan.posts):
             with st.container(border=True):
                 h1, h2 = st.columns([3.2, 1.2])
@@ -160,19 +165,29 @@ def render_campaign_generator_tab(
                     st.error(item.error)
                     continue
 
-                camp_hl_kwargs = _pack_highlight_kwargs(
-                    register_pack, warmth_level=warmth_level, language=language
-                )
                 if item.kind == "multi" and isinstance(item.content, list):
+                    slop_found_all: List[str] = []
+                    seen_slop_lower: set[str] = set()
                     for p_idx, part in enumerate(item.content):
                         rtl_cls = " rtl-box" if is_rtl_text(part) else ""
-                        part_html, _ = render_ai_slop_highlighted_html(
+                        part_html, part_slop = render_ai_slop_highlighted_html(
                             part, extra_phrases=banned_phrases, **camp_hl_kwargs
                         )
+                        for s in part_slop:
+                            low = s.lower()
+                            if low not in seen_slop_lower:
+                                seen_slop_lower.add(low)
+                                slop_found_all.append(s)
                         st.markdown(
                             f'<div class="cascade-card{rtl_cls}">'
                             f"<strong>{html.escape(prof.item_label)} {p_idx + 1}/{len(item.content)}:</strong><br>"
                             f"{part_html}</div>",
+                            unsafe_allow_html=True,
+                        )
+                    if slop_found_all:
+                        st.markdown(
+                            f'<div class="slop-note">AI-slop / drift phrases highlighted: '
+                            f"{html.escape(', '.join(slop_found_all))}</div>",
                             unsafe_allow_html=True,
                         )
                     export_txt = format_thread_for_export(

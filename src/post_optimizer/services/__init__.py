@@ -27,7 +27,10 @@ from post_optimizer.services.packs import (
     list_packs,
     list_register_packs_summary,
 )
-from post_optimizer.services.routing import recommend_content_route
+from post_optimizer.services.routing import (
+    recommend_content_route,
+    resolve_adapter_for_route,
+)
 from post_optimizer.services.runs import (
     export_all_json,
     list_runs,
@@ -121,6 +124,7 @@ __all__ = [
     "load_settings",
     "prepare_style_and_voice",
     "recommend_content_route",
+    "resolve_adapter_for_route",
     "resolve_container",
     "resolve_runtime_defaults",
     "resolve_workspace",

@@ -193,27 +193,36 @@ def build_optimizer(
     register_pack: Optional[RegisterPack] = None,
     warmth_level: str = "",
     language: str = "auto",
+    compiled_profiles_dir: Optional[str] = None,
 ) -> Tuple[ContentOptimizer, bool]:
     """Construct the appropriate `ContentOptimizer` and apply GEPA voice profiles when enabled."""
     prof = get_platform_profile(platform_id)
     compiled_loaded = False
 
-    angle_explorer = ParallelAngleExplorerModule() if use_parallel else None
-    if angle_explorer is not None and use_gepa:
-        if apply_compiled_profile_to_module(
-            angle_explorer, prof.id, workspace_id=workspace_id
-        ):
-            compiled_loaded = True
-
     if prof.kind == "multi":
+        angle_explorer = ParallelAngleExplorerModule() if use_parallel else None
+        if angle_explorer is not None and use_gepa:
+            if apply_compiled_profile_to_module(
+                angle_explorer,
+                prof.id,
+                workspace_id=workspace_id,
+                base_dir=compiled_profiles_dir,
+            ):
+                compiled_loaded = True
         drafter = ThreadDrafterModule(platform=prof)
         refiner = SurgicalTweetRefinerModule(platform=prof)
         if use_gepa:
             d_ok = apply_compiled_profile_to_module(
-                drafter, prof.id, workspace_id=workspace_id
+                drafter,
+                prof.id,
+                workspace_id=workspace_id,
+                base_dir=compiled_profiles_dir,
             )
             r_ok = apply_compiled_profile_to_module(
-                refiner, prof.id, workspace_id=workspace_id
+                refiner,
+                prof.id,
+                workspace_id=workspace_id,
+                base_dir=compiled_profiles_dir,
             )
             compiled_loaded = compiled_loaded or d_ok or r_ok
         opt: ContentOptimizer = SurgicalThreadOptimizer(
@@ -244,10 +253,22 @@ def build_optimizer(
         return opt, compiled_loaded
 
     if strategy == "hill_climbing":
+        angle_explorer = ParallelAngleExplorerModule() if use_parallel else None
+        if angle_explorer is not None and use_gepa:
+            if apply_compiled_profile_to_module(
+                angle_explorer,
+                prof.id,
+                workspace_id=workspace_id,
+                base_dir=compiled_profiles_dir,
+            ):
+                compiled_loaded = True
         gen_mod = TweetGeneratorModule(platform=prof)
         if use_gepa:
             g_ok = apply_compiled_profile_to_module(
-                gen_mod, prof.id, workspace_id=workspace_id
+                gen_mod,
+                prof.id,
+                workspace_id=workspace_id,
+                base_dir=compiled_profiles_dir,
             )
             compiled_loaded = compiled_loaded or g_ok
         opt = HillClimbingOptimizer(
@@ -277,7 +298,10 @@ def build_optimizer(
     pairwise_explorer = ParallelAngleExplorerModule()
     if use_gepa:
         compiled_loaded = apply_compiled_profile_to_module(
-            pairwise_explorer, prof.id, workspace_id=workspace_id
+            pairwise_explorer,
+            prof.id,
+            workspace_id=workspace_id,
+            base_dir=compiled_profiles_dir,
         )
     opt = PairwiseTournamentOptimizer(
         angle_explorer=pairwise_explorer,
@@ -395,6 +419,7 @@ def generate_post(
             register_pack=active_pack,
             warmth_level=cfg["warmth_level"],
             language=cfg["language"],
+            compiled_profiles_dir=c.voice_artifacts.base_dir,
         )
 
     outcome = optimizer.execute(
@@ -437,10 +462,7 @@ def generate_post(
             adapter_used=cfg["adapter_key"],
             used_compiled_voice=compiled_loaded,
         )
-        existing_runs = c.runs.list_runs(ws.id)
-        persisted = c.runs.sync_runs([rec] + existing_runs, ws.id)
-        if persisted:
-            run_id = persisted[0].id
+        run_id = c.runs.add_run(rec, ws.id)
 
     joined_for_slop = (
         "\n\n".join(best_content)
@@ -579,7 +601,12 @@ def generate_campaign(
 
     mod = request.campaign_module or campaign_module_cls()
     if use_gepa:
-        apply_compiled_profile_to_module(mod, prof.id, workspace_id=ws.id)
+        apply_compiled_profile_to_module(
+            mod,
+            prof.id,
+            workspace_id=ws.id,
+            base_dir=c.voice_artifacts.base_dir,
+        )
 
     create_lm = lm_factory or c.create_lm
     gen_lm = request.generator_lm or create_lm(cfg["model"], use_cache=cfg["use_cache"])
@@ -699,11 +726,16 @@ def cascade_repurpose(
         container=c,
     )
     src_prof = get_platform_profile(request.source_platform_id)
-    targets = [
-        pid
-        for pid in request.target_platform_ids
-        if pid in PLATFORM_PROFILES and pid != src_prof.id
-    ]
+    seen_targets: set[str] = set()
+    targets: List[str] = []
+    for pid in request.target_platform_ids:
+        if (
+            pid in PLATFORM_PROFILES
+            and pid != src_prof.id
+            and pid not in seen_targets
+        ):
+            seen_targets.add(pid)
+            targets.append(pid)
     if not targets:
         raise ValueError(
             "Provide at least one valid target platform distinct from source_platform_id."

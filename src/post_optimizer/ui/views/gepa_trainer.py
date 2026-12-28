@@ -64,6 +64,7 @@ def render_gepa_trainer_tab(
 
     if st.session_state.get("gepa_last_message"):
         st.success(st.session_state.gepa_last_message)
+        st.session_state.gepa_last_message = ""
 
     col_left, col_right = st.columns([2, 1])
 
@@ -184,7 +185,7 @@ def render_gepa_trainer_tab(
                         workspace_id=workspace_id,
                         dialect=arabic_dialect,
                         banned_phrases=banned_phrases,
-                        trained_on_count=max(len(dataset), real_winners_count),
+                        trained_on_count=len(dataset),
                     )
                     score_note = ""
                     if (

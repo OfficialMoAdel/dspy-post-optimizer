@@ -5,7 +5,7 @@ external clients, and LM factory helpers in one top-level module (zero Streamlit
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 import dspy
 
@@ -21,6 +21,7 @@ from post_optimizer.lm_factory import (
     get_dspy_adapter,
 )
 from post_optimizer.migrations import ensure_migrated
+from post_optimizer.models import ModelPricing
 from post_optimizer.repositories.protocols import (
     ExportRepository,
     KnowledgeRepository,
@@ -51,7 +52,9 @@ class AppContainer:
     get_adapter: Callable[[str], Any] = get_dspy_adapter
     get_adapters: Callable[[], Dict[str, str]] = get_available_adapters
     check_openrouter: Callable[..., Dict[str, Any]] = check_openrouter_reachability
-    fetch_catalog: Callable[..., Any] = fetch_openrouter_catalog
+    fetch_catalog: Callable[
+        ..., Tuple[Dict[str, str], Dict[str, ModelPricing]]
+    ] = fetch_openrouter_catalog
 
     def clear_register_pack_references(self, pack_id: str) -> int:
         """Atomically clear dangling register-pack references across workspaces and settings."""
@@ -68,7 +71,11 @@ def build_container(
 ) -> AppContainer:
     """Build an explicit `AppContainer` wired to the provided SQLite path and artifact dirs."""
     if auto_migrate:
-        ensure_migrated(db_path=db_path, data_dir=data_dir)
+        ensure_migrated(
+            db_path=db_path,
+            data_dir=data_dir,
+            profiles_dir=Path(compiled_profiles_dir) if compiled_profiles_dir else None,
+        )
     db = Database(db_path=db_path)
     return AppContainer(
         db=db,
@@ -92,7 +99,7 @@ def build_default_container() -> AppContainer:
     from post_optimizer import utils
     from post_optimizer.core import gepa_trainer, register_packs
 
-    db_path, data_dir = utils._resolve_db_context()
+    db_path, data_dir = utils.resolve_db_context()
     return build_container(
         db_path=db_path,
         data_dir=data_dir,

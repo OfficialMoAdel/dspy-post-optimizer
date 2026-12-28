@@ -1,16 +1,15 @@
 """Typed invariant-preserving state controller for optimization run execution and telemetry."""
 
-from typing import Any
-
 from post_optimizer.constants import DEFAULT_PLATFORM_ID
 from post_optimizer.models import TokenUsage
 from post_optimizer.platforms import get_platform_profile
+from post_optimizer.ui.state.types import SessionStateLike
 
 
 class RunStateController:
     """Manages optimization run flat keys in Streamlit `session_state`."""
 
-    def __init__(self, state: Any) -> None:
+    def __init__(self, state: SessionStateLike) -> None:
         self._state = state
 
     def reset_run(self) -> None:
@@ -18,9 +17,9 @@ class RunStateController:
         prof = get_platform_profile(
             self._state.get("platform_id", DEFAULT_PLATFORM_ID)
         )
-        empty_content: Any = [] if prof.kind == "multi" else ""
-        self._state["best_content"] = empty_content
-        self._state["candidate_content"] = list(empty_content) if isinstance(empty_content, list) else ""
+        is_multi = prof.kind == "multi"
+        self._state["best_content"] = [] if is_multi else ""
+        self._state["candidate_content"] = [] if is_multi else ""
         self._state["best_score"] = 0.0
         self._state["iteration_count"] = 0
         self._state["scores_history"] = []

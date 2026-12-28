@@ -57,9 +57,9 @@ def resolve_workspace(
         return ws
     if ws_id != DEFAULT_WORKSPACE_ID:
         raise ValueError(f"Workspace '{ws_id}' not found.")
-    fallback = c.workspaces.get_workspace(DEFAULT_WORKSPACE_ID)
-    assert fallback is not None
-    return fallback
+    raise ValueError(
+        f"Default workspace '{DEFAULT_WORKSPACE_ID}' is missing from storage."
+    )
 
 
 def resolve_runtime_defaults(
@@ -189,11 +189,14 @@ def create_workspace(
         ws_id = f"{base_id}_{suffix}"
         suffix += 1
 
-    valid_platforms = [
-        p
-        for p in (active_platforms or DEFAULT_ACTIVE_PLATFORMS)
-        if p in PLATFORM_PROFILES
-    ] or list(DEFAULT_ACTIVE_PLATFORMS)
+    valid_platforms: List[str] = []
+    seen_plats: set[str] = set()
+    for p in active_platforms or DEFAULT_ACTIVE_PLATFORMS:
+        if p in PLATFORM_PROFILES and p not in seen_plats:
+            seen_plats.add(p)
+            valid_platforms.append(p)
+    if not valid_platforms:
+        valid_platforms = list(DEFAULT_ACTIVE_PLATFORMS)
 
     return c.workspaces.upsert_workspace(
         Workspace(

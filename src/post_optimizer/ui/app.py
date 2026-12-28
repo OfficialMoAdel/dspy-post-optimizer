@@ -4,7 +4,7 @@ Delegates sidebar configuration to `ui/sidebar.py`, tab orchestration to `ui/tab
 and presentation views to `ui/views/`, while preserving all module-level test seams.
 """
 
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 import streamlit as st
 
@@ -21,10 +21,6 @@ from post_optimizer.constants import (
     PAGE_TITLE,
 )
 from post_optimizer.core.prompt_formatting import format_fact_vault_for_prompt
-from post_optimizer.lm_factory import (
-    configure_dspy_cache,
-    get_openrouter_api_key,
-)
 from post_optimizer.models import ModelPricing, Workspace
 from post_optimizer.services.packs import get_pack as get_register_pack
 from post_optimizer.services.runs import (
@@ -62,6 +58,7 @@ from post_optimizer.ui.tabs import (
     render_voice_tab,
 )
 from post_optimizer.ui.views.styles import render_custom_css, render_main_header
+from post_optimizer.utils import initialize_dspy as _utils_initialize_dspy
 
 # Thin wrappers preserving module-level monkeypatch seams for AppTest suites
 get_dspy_lm = get_cached_dspy_lm
@@ -73,11 +70,8 @@ def initialize_dspy(
     use_cache: bool = DEFAULT_USE_CACHE,
     adapter_key: str = DEFAULT_ADAPTER,
 ) -> bool:
-    """Validate API key availability and configure DSPy cache without mutating global settings."""
-    _ = model_name, adapter_key
-    get_openrouter_api_key()
-    configure_dspy_cache(use_cache=use_cache)
-    return True
+    """Validate API key availability and configure DSPy cache (delegates to `utils`)."""
+    return _utils_initialize_dspy(model_name, use_cache, adapter_key=adapter_key)
 
 
 def fetch_openrouter_models(free_only: bool = False) -> Dict[str, str]:
@@ -201,6 +195,7 @@ def _switch_active_workspace(target_ws: Workspace) -> None:
         glossary_entries=glossary_items,
     )
     st.session_state["_pending_register_pack_id"] = st.session_state.register_pack_id
+    st.session_state["_pending_workspace_id"] = target_ws.id
     _persist_current_settings(
         active_workspace_id=target_ws.id,
         active_platforms=st.session_state.active_platforms,
@@ -214,7 +209,6 @@ def _switch_active_workspace(target_ws: Workspace) -> None:
 
 def _build_runtime_deps() -> UiRuntimeDeps:
     return UiRuntimeDeps(
-        fetch_openrouter_models=fetch_openrouter_models,
         cached_openrouter_catalog=cached_openrouter_catalog,
         cached_get_profile_info=cached_get_profile_info,
         initialize_dspy=initialize_dspy,
@@ -226,9 +220,11 @@ def _build_runtime_deps() -> UiRuntimeDeps:
     )
 
 
-def render_sidebar_configuration() -> StudioRuntimeConfig:
-    """Backwards-compatible sidebar wrapper binding `UiRuntimeDeps` from `ui.app`."""
-    return _render_sidebar_configuration(_build_runtime_deps())
+def render_sidebar_configuration(
+    deps: Optional[UiRuntimeDeps] = None,
+) -> StudioRuntimeConfig:
+    """Sidebar wrapper binding `UiRuntimeDeps` from `ui.app` (preserves module monkeypatch seam)."""
+    return _render_sidebar_configuration(deps or _build_runtime_deps())
 
 
 def main() -> None:
@@ -237,7 +233,7 @@ def main() -> None:
     initialize_session_state()
 
     deps = _build_runtime_deps()
-    cfg = _render_sidebar_configuration(deps)
+    cfg = render_sidebar_configuration(deps)
     active_workspace = cfg.active_workspace
     ws_label = (
         active_workspace.name

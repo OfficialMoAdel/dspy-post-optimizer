@@ -15,6 +15,7 @@ from post_optimizer.constants import (
     PROFILE_FILENAMES,
 )
 from post_optimizer.platforms import get_platform_profile
+from post_optimizer.repositories.fs import atomic_write_json
 
 _SAFE_WORKSPACE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
@@ -79,9 +80,8 @@ def read_json_dict(path: str) -> Optional[Dict[str, Any]]:
 
 
 def write_json_dict(path: str, payload: Dict[str, Any]) -> None:
-    """Write a JSON object to `path` with UTF-8 encoding."""
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2, ensure_ascii=False)
+    """Atomically write a JSON object to `path` with UTF-8 encoding."""
+    atomic_write_json(path, payload, ensure_ascii=False)
 
 
 def delete_profile_files(
@@ -109,6 +109,10 @@ class VoiceArtifactStore:
 
     def __init__(self, *, base_dir: Optional[str] = None) -> None:
         self._base_dir = base_dir
+
+    @property
+    def base_dir(self) -> Optional[str]:
+        return self._base_dir
 
     def profile_path(
         self, platform_id: str, workspace_id: str = DEFAULT_WORKSPACE_ID

@@ -12,7 +12,7 @@ from typing import Any
 import streamlit as st
 
 from post_optimizer.constants import DEFAULT_WORKSPACE_ID, ITERATION_SLEEP_TIME
-from post_optimizer.core.optimizer_contract import adapt_optimizer
+from post_optimizer.core.optimizer_contract import ContentOptimizer, adapt_optimizer
 from post_optimizer.models import (
     OptimizationOutcome,
     OptimizationRecord,
@@ -27,7 +27,7 @@ from post_optimizer.ui.session_state_manager import SessionStateManager
 class OptimizationManager:
     """Manages optimization execution, live streaming/progress updates, and persistence."""
 
-    def __init__(self, optimizer: Any):
+    def __init__(self, optimizer: ContentOptimizer) -> None:
         self.optimizer = optimizer
 
     def _persist_run_record(
@@ -128,9 +128,17 @@ class OptimizationManager:
 
         score_note = f" | Score: **{best_score:.2f}**" if best_score > 0 else ""
         voice_tag = " | 🧠 Voice Profile" if used_compiled_voice else ""
+        strategy_tag = outcome.strategy_label or (
+            "Pairwise 3-Angle" if outcome.candidates else "Single-Shot"
+        )
+        angles_note = (
+            f" | {len(outcome.candidates)} valid angles" if outcome.candidates else ""
+        )
+        if outcome.last_error:
+            st.session_state.last_error = outcome.last_error
         st.session_state.completion_message = (
-            f"✓ **{platform.short_label} Ready (Pairwise 3-Angle)**{voice_tag} | "
-            f"{len(outcome.candidates)} valid angles{score_note} | "
+            f"✓ **{platform.short_label} Ready ({strategy_tag})**{voice_tag}"
+            f"{angles_note}{score_note} | "
             f"Usage: **{outcome.usage.formatted_summary()}**"
         )
 
@@ -145,11 +153,7 @@ class OptimizationManager:
         live_preview_placeholder: Any = None,
         used_compiled_voice: bool = False,
     ) -> None:
-        st.session_state.scores_history = []
-        st.session_state.run_token_usage = TokenUsage()
-        st.session_state.last_error = ""
-        st.session_state.completion_message = ""
-        st.session_state.pairwise_matchups = []
+        SessionStateManager.run().prepare_new_execution()
 
         early_stop = False
         error_count = 0
@@ -264,7 +268,7 @@ class OptimizationManager:
             should_stop=lambda: bool(st.session_state.get("stop_requested", False)),
         )
 
-        if steps_seen == 0:
+        if outcome.execution_mode == "single_shot":
             self._finalize_single_shot(
                 outcome,
                 input_text=input_text,
@@ -275,16 +279,33 @@ class OptimizationManager:
             )
             return
 
-        final_usage: TokenUsage = st.session_state.run_token_usage
+        if steps_seen == 0:
+            if outcome.last_error:
+                st.session_state.last_error = outcome.last_error
+            elif outcome.early_stopped:
+                st.session_state.completion_message = (
+                    f"⏹ **{platform.short_label} Optimization stopped before first step.**"
+                )
+            return
+
+        final_usage: TokenUsage = (
+            outcome.usage
+            if outcome.usage.total_tokens > 0 or outcome.usage.calls > 0
+            else st.session_state.run_token_usage
+        )
+        st.session_state.run_token_usage = final_usage
+        final_error_count = outcome.error_count if outcome.error_count else error_count
+        final_last_error = outcome.last_error or last_step_error
+        final_early_stop = bool(outcome.early_stopped or early_stop)
 
         all_optimization_steps_failed = (
-            error_count > 0 and non_baseline_steps > 0 and non_baseline_ok == 0
+            final_error_count > 0 and non_baseline_steps > 0 and non_baseline_ok == 0
         )
         if all_optimization_steps_failed:
             st.session_state.completion_message = ""
             st.session_state.last_error = (
-                f"Optimization stopped with {error_count} error(s) and no valid candidate evaluated. "
-                f"Last error: {last_step_error}"
+                f"Optimization stopped with {final_error_count} error(s) and no valid candidate evaluated. "
+                f"Last error: {final_last_error}"
             )
             return
 
@@ -296,13 +317,17 @@ class OptimizationManager:
             record_inserted=record_inserted,
         )
 
-        if error_count > 0:
+        if final_error_count > 0:
             st.session_state.last_error = (
-                f"{error_count} iteration(s) failed during optimization. "
-                f"Last error: {last_step_error}"
+                f"{final_error_count} iteration(s) failed during optimization. "
+                f"Last error: {final_last_error}"
             )
 
-        reason = "Early stop (patience reached)" if early_stop else "Complete"
+        reason = (
+            "Stopped by user"
+            if st.session_state.get("stop_requested")
+            else ("Early stop (patience reached)" if final_early_stop else "Complete")
+        )
         voice_tag = " | 🧠 Voice Profile" if used_compiled_voice else ""
         st.session_state.completion_message = (
             f"✓ **{platform.short_label} Optimization {reason}**{voice_tag} | "

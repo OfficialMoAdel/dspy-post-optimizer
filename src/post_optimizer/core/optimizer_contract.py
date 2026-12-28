@@ -44,6 +44,8 @@ def outcome_from_pairwise_result(res: PairwiseRunResult) -> OptimizationOutcome:
         early_stopped=False,
         error_count=0,
         last_error="",
+        execution_mode="single_shot",
+        strategy_label="Pairwise 3-Angle" if res.candidates else "Single-Shot",
     )
 
 
@@ -56,7 +58,7 @@ def execute_iterative_steps(
 ) -> OptimizationOutcome:
     """Consume an iterative `optimize()` step stream into a unified `OptimizationOutcome`."""
     best_content: Union[str, List[str]] = ""
-    last_eval: Optional[EvaluationResult] = None
+    best_eval: Optional[EvaluationResult] = None
     scores_history: List[EvaluationResult] = []
     iterations_run = 0
     agg_usage = TokenUsage()
@@ -71,8 +73,10 @@ def execute_iterative_steps(
         agg_usage = agg_usage + step.step_usage
         iterations_run = step.iteration
         best_content = step.best_content
-        generator_inputs = dict(step.generator_inputs or {})
-        evaluator_inputs = dict(step.evaluator_inputs or {})
+        if step.generator_inputs:
+            generator_inputs = dict(step.generator_inputs)
+        if step.evaluator_inputs:
+            evaluator_inputs = dict(step.evaluator_inputs)
         if step.parallel_candidates:
             candidates = list(step.parallel_candidates)
 
@@ -80,21 +84,23 @@ def execute_iterative_steps(
             error_count += 1
             last_error = step.error
         else:
-            last_eval = step.evaluation
+            if step.is_improvement or best_eval is None:
+                best_eval = step.evaluation
             scores_history.append(step.evaluation)
 
-        if patience is not None and step.patience_counter >= patience:
+        if patience is not None and patience > 0 and step.patience_counter >= patience:
             early_stopped = True
 
         if on_step is not None:
             on_step(step)
 
         if should_stop is not None and should_stop():
+            early_stopped = True
             break
 
     return OptimizationOutcome(
         best_content=best_content,
-        evaluation=last_eval,
+        evaluation=best_eval,
         scores_history=scores_history,
         iterations_run=iterations_run,
         usage=agg_usage,
@@ -106,6 +112,8 @@ def execute_iterative_steps(
         early_stopped=early_stopped,
         error_count=error_count,
         last_error=last_error,
+        execution_mode="iterative",
+        strategy_label="Iterative",
     )
 
 

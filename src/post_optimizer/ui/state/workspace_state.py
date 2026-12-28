@@ -1,7 +1,7 @@
 """Typed invariant-preserving state controller for workspace, platform, and brand knowledge."""
 
 import copy
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 
 from post_optimizer.constants import (
     DEFAULT_ACTIVE_PLATFORMS,
@@ -15,12 +15,13 @@ from post_optimizer.models import (
     OptimizationRecord,
     Workspace,
 )
+from post_optimizer.ui.state.types import SessionStateLike
 
 
 class WorkspaceStateController:
     """Manages workspace-scoped flat keys in Streamlit `session_state` while upholding invariants."""
 
-    def __init__(self, state: Any) -> None:
+    def __init__(self, state: SessionStateLike) -> None:
         self._state = state
 
     def switch_workspace(
@@ -58,13 +59,12 @@ class WorkspaceStateController:
         self, platform_id: str, active_platforms: Optional[List[str]] = None
     ) -> str:
         """Update active platform while guaranteeing `platform_id` stays inside `active_platforms`."""
-        plats = list(
-            active_platforms
-            or self._state.get("active_platforms")
-            or DEFAULT_ACTIVE_PLATFORMS
+        raw_plats = (
+            self._state.get("active_platforms")
+            if active_platforms is None
+            else active_platforms
         )
-        if not plats:
-            plats = [DEFAULT_PLATFORM_ID]
+        plats = list(raw_plats) if raw_plats else list(DEFAULT_ACTIVE_PLATFORMS)
         resolved = platform_id if platform_id in plats else plats[0]
         self._state["active_platforms"] = plats
         self._state["platform_id"] = resolved

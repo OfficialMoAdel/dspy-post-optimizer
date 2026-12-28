@@ -77,7 +77,11 @@ def fetch_github_repo(
     repo_meta: Dict[str, Any] = {}
     if meta_status == 200:
         try:
-            repo_meta = json.loads(meta_text)
+            parsed_meta = json.loads(meta_text)
+            if isinstance(parsed_meta, dict):
+                repo_meta = parsed_meta
+            else:
+                warnings.append("Unexpected GitHub repository metadata JSON shape.")
         except Exception:
             warnings.append("Could not parse GitHub repository metadata JSON.")
     else:
@@ -93,14 +97,18 @@ def fetch_github_repo(
     if rm_status == 200:
         try:
             rm_json = json.loads(rm_body)
-            if isinstance(rm_json, dict) and rm_json.get("content"):
-                readme_text = base64.b64decode(rm_json["content"]).decode(
-                    "utf-8", errors="replace"
-                )
-            else:
-                readme_text = rm_body
-        except Exception:
+        except json.JSONDecodeError:
             readme_text = rm_body
+        else:
+            if isinstance(rm_json, dict) and rm_json.get("content"):
+                try:
+                    readme_text = base64.b64decode(rm_json["content"]).decode(
+                        "utf-8", errors="replace"
+                    )
+                except Exception:
+                    warnings.append("Could not decode GitHub README base64 content.")
+            else:
+                warnings.append("GitHub README response had no base64 content.")
     else:
         warnings.append(f"GitHub README unavailable (HTTP {rm_status}).")
 

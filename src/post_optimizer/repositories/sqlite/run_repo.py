@@ -77,11 +77,8 @@ class SqliteRunRepository:
         )
 
     @staticmethod
-    def _insert_run_conn(
-        conn: sqlite3.Connection,
-        record: OptimizationRecord,
-        workspace_id: str,
-    ) -> int:
+    def _record_meta_json(record: OptimizationRecord) -> tuple[str, str]:
+        """Serialize `(tokens_json, models_json)` for a run row consistently across insert/upsert paths."""
         tokens_json = json.dumps({"total_tokens": record.total_tokens}, ensure_ascii=False)
         models_json = json.dumps(
             {
@@ -96,6 +93,16 @@ class SqliteRunRepository:
             },
             ensure_ascii=False,
         )
+        return tokens_json, models_json
+
+    @classmethod
+    def _insert_run_conn(
+        cls,
+        conn: sqlite3.Connection,
+        record: OptimizationRecord,
+        workspace_id: str,
+    ) -> int:
+        tokens_json, models_json = cls._record_meta_json(record)
         cur = conn.execute(
             """
             INSERT INTO runs (
@@ -188,22 +195,7 @@ class SqliteRunRepository:
             self._ensure_default_workspace(conn)
             for rec in reversed(capped):
                 if rec.id is not None:
-                    tokens_json = json.dumps(
-                        {"total_tokens": rec.total_tokens}, ensure_ascii=False
-                    )
-                    models_json = json.dumps(
-                        {
-                            "mode": rec.mode,
-                            "best_score": rec.best_score,
-                            "iterations_run": rec.iterations_run,
-                            "generator_model": rec.generator_model,
-                            "evaluator_model": rec.evaluator_model,
-                            "categories": rec.categories,
-                            "adapter_used": rec.adapter_used,
-                            "used_compiled_voice": rec.used_compiled_voice,
-                        },
-                        ensure_ascii=False,
-                    )
+                    tokens_json, models_json = self._record_meta_json(rec)
                     cur = conn.execute(
                         """
                         UPDATE runs SET
@@ -247,22 +239,7 @@ class SqliteRunRepository:
                     ).fetchone()
                     if existing:
                         existing_id = int(existing["id"])
-                        tokens_json = json.dumps(
-                            {"total_tokens": rec.total_tokens}, ensure_ascii=False
-                        )
-                        models_json = json.dumps(
-                            {
-                                "mode": rec.mode,
-                                "best_score": rec.best_score,
-                                "iterations_run": rec.iterations_run,
-                                "generator_model": rec.generator_model,
-                                "evaluator_model": rec.evaluator_model,
-                                "categories": rec.categories,
-                                "adapter_used": rec.adapter_used,
-                                "used_compiled_voice": rec.used_compiled_voice,
-                            },
-                            ensure_ascii=False,
-                        )
+                        tokens_json, models_json = self._record_meta_json(rec)
                         conn.execute(
                             """
                             UPDATE runs SET

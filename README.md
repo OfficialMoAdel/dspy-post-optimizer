@@ -114,7 +114,7 @@ dspy-post-optimizer/
 │   ├── backups/                  # نسخ احتياطية قبل الترحيل
 │   └── compiled_profiles/        # ملفات صوت GEPA المعزولة لكل Workspace/Platform
 │
-└── tests/                        # 193 اختباراً آلياً بدون إنترنت (Offline)
+└── tests/                        # 221 اختباراً آلياً بدون إنترنت (Offline)
     ├── test_structure.py
     ├── test_phase0_core.py
     ├── test_phase0_ui_and_storage.py
@@ -259,9 +259,10 @@ uv run post-optimizer export --out ./post_optimizer_backup.json
 ### 4. فحص جودة الكود وتشغيل الاختبارات
 ```powershell
 uv run ruff check .
+uv run mypy src
 uv run pytest -v
 ```
-تضم الحزمة حالياً **193 اختباراً آلياً** تعمل بالكامل بدون اتصال إنترنت (`Offline`) وتغطي المحرك، التخزين (`SQLite v3`)، الـ 5 حزم المدمجة (`Register Packs`)، استخراج البصمة الشخصية (`Personal Dialect Pack`)، مقياس الدفء (`Warmth Dial`)، `TF-IDF Cosine`، `Preferred Glossary`، رادار الانزلاق الهجين (`Drift Gate`)، SSRF، الحملات، الواجهة (`AppTest`)، الـ CLI (`doctor` و`packs extract|delete` و`--warmth` و`--debug-prompt`)، خادم MCP، وتقييم المقارنة المزدوج (`Dual-Domain A/B Benchmark`)، واختبارات تصلّب المراجعة الشاملة (`Phase 6`).
+تضم الحزمة حالياً **221 اختباراً آلياً** تعمل بالكامل بدون اتصال إنترنت (`Offline`) وتغطي المحرك، التخزين (`SQLite v3`)، الـ 5 حزم المدمجة (`Register Packs`)، استخراج البصمة الشخصية (`Personal Dialect Pack`)، مقياس الدفء (`Warmth Dial`)، `TF-IDF Cosine`، `Preferred Glossary`، رادار الانزلاق الهجين (`Drift Gate`)، SSRF، الحملات، الواجهة (`AppTest`)، الـ CLI (`doctor` و`packs extract|delete` و`--warmth` و`--debug-prompt`)، خادم MCP، وتقييم المقارنة المزدوج (`Dual-Domain A/B Benchmark`)، واختبارات تصلّب المراجعة الشاملة (`Phase 6` و`R1`–`R6`).
 
 ---
 

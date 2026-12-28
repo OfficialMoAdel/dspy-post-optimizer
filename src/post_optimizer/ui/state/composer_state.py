@@ -1,12 +1,13 @@
 """Typed invariant-preserving state controller for composer inputs, drafts, and pending transfers."""
 
-from typing import Any
+from post_optimizer.ui.state.run_state import RunStateController
+from post_optimizer.ui.state.types import SessionStateLike
 
 
 class ComposerStateController:
     """Manages composer input and draft-transfer flat keys in Streamlit `session_state`."""
 
-    def __init__(self, state: Any) -> None:
+    def __init__(self, state: SessionStateLike) -> None:
         self._state = state
 
     def queue_input_transfer(self, text: str) -> None:
@@ -18,6 +19,10 @@ class ComposerStateController:
         self._state["_pending_campaign_brief"] = brief
 
     def start_run_for_text(self, text: str) -> None:
-        """Mark the composer text as the active optimization target and set running flag."""
-        self._state["optimizing_text"] = text.strip()
+        """Reset ephemeral run outputs, set the optimization target, and mark running (no-op if empty)."""
+        stripped = (text or "").strip()
+        if not stripped:
+            return
+        RunStateController(self._state).reset_run()
+        self._state["optimizing_text"] = stripped
         self._state["optimization_running"] = True

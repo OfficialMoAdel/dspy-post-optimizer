@@ -31,6 +31,8 @@ from post_optimizer.service import (
 )
 from post_optimizer.transport.mcp_stdio import StdioTransport
 
+SUPPORTED_PROTOCOL_VERSIONS = frozenset({MCP_PROTOCOL_VERSION})
+
 
 class PostOptimizerMCPServer:
     """Stateless JSON-RPC 2.0 MCP request dispatcher over Post Optimizer service layer."""
@@ -136,6 +138,7 @@ class PostOptimizerMCPServer:
             arabic_dialect=args.get("arabic_dialect"),
             register_pack_id=args.get("register_pack_id"),
             warmth_level=args.get("warmth_level"),
+            voice_strategy=args.get("voice_strategy"),
             target_parts=int(args.get("target_parts") or 5),
         )
 
@@ -144,10 +147,15 @@ class PostOptimizerMCPServer:
         for req in ("anchor_content", "source_platform_id", "target_platform_ids"):
             if req not in args:
                 raise ValueError(f"Missing required parameter '{req}'.")
+        raw_targets = args["target_platform_ids"]
+        if not isinstance(raw_targets, list) or not raw_targets:
+            raise ValueError(
+                "'target_platform_ids' must be a non-empty list of platform IDs."
+            )
         return cascade_repurpose_payload(
             anchor_content=args["anchor_content"],
             source_platform_id=str(args["source_platform_id"]),
-            target_platform_ids=list(args["target_platform_ids"]),
+            target_platform_ids=list(raw_targets),
             original_concept=str(args.get("original_concept") or ""),
             workspace_id=str(args.get("workspace_id") or DEFAULT_WORKSPACE_ID),
             persona_id=args.get("persona_id"),
@@ -155,6 +163,7 @@ class PostOptimizerMCPServer:
             arabic_dialect=args.get("arabic_dialect"),
             register_pack_id=args.get("register_pack_id"),
             warmth_level=args.get("warmth_level"),
+            voice_strategy=args.get("voice_strategy"),
             target_parts=int(args.get("target_parts") or 5),
         )
 
@@ -275,7 +284,17 @@ class PostOptimizerMCPServer:
             }
 
         req_id = message.get("id")
-        method = str(message.get("method") or "")
+        raw_method = message.get("method")
+        if not isinstance(raw_method, str) or not raw_method.strip():
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id if "id" in message else None,
+                "error": {
+                    "code": -32600,
+                    "message": "Invalid Request: 'method' must be a non-empty string.",
+                },
+            }
+        method = raw_method
         raw_params = message.get("params")
         if raw_params is None:
             params: Dict[str, Any] = {}
@@ -298,14 +317,17 @@ class PostOptimizerMCPServer:
             return None
 
         if method == "initialize":
-            client_proto = str(
-                params.get("protocolVersion") or MCP_PROTOCOL_VERSION
+            client_proto = str(params.get("protocolVersion") or "").strip()
+            negotiated_proto = (
+                client_proto
+                if client_proto in SUPPORTED_PROTOCOL_VERSIONS
+                else MCP_PROTOCOL_VERSION
             )
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "protocolVersion": client_proto or MCP_PROTOCOL_VERSION,
+                    "protocolVersion": negotiated_proto,
                     "capabilities": {
                         "tools": {"listChanged": False},
                         "resources": {"subscribe": False, "listChanged": False},
@@ -325,7 +347,8 @@ class PostOptimizerMCPServer:
 
         if method == "tools/call":
             tool_name = str(params.get("name") or "")
-            tool_args = params.get("arguments") or {}
+            raw_tool_args = params.get("arguments")
+            tool_args = {} if raw_tool_args is None else raw_tool_args
             if not isinstance(tool_args, dict):
                 return {
                     "jsonrpc": "2.0",
@@ -379,11 +402,18 @@ class PostOptimizerMCPServer:
                 }
 
         if method == "resources/list":
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {"resources": self._list_resources()},
-            }
+            try:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"resources": self._list_resources()},
+                }
+            except Exception as exc:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32603, "message": str(exc)},
+                }
 
         if method == "resources/read":
             uri = str(params.get("uri") or "")

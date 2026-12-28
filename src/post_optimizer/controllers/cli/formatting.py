@@ -2,7 +2,7 @@
 
 import json
 import sys
-from typing import Optional
+from typing import Any, Dict, Optional
 
 
 def configure_utf8_streams() -> None:
@@ -22,7 +22,7 @@ def print_json(data: object) -> None:
 
 
 def emit_debug_output(
-    debug_ctx: Optional[dict],
+    debug_ctx: Optional[Dict[str, Any]],
     *,
     show_examples: bool = False,
     debug_prompt: bool = False,
@@ -31,11 +31,10 @@ def emit_debug_output(
     if not debug_ctx or not (show_examples or debug_prompt):
         return
 
-    if show_examples or debug_prompt:
-        examples = list(debug_ctx.get("style_examples") or [])
-        print(f"\n[DEBUG] Retrieved Style Examples ({len(examples)}):", file=sys.stderr)
-        for idx, ex in enumerate(examples, start=1):
-            print(f"--- Example #{idx} ---\n{ex}", file=sys.stderr)
+    examples = list(debug_ctx.get("style_examples") or [])
+    print(f"\n[DEBUG] Retrieved Style Examples ({len(examples)}):", file=sys.stderr)
+    for idx, ex in enumerate(examples, start=1):
+        print(f"--- Example #{idx} ---\n{ex}", file=sys.stderr)
 
     if debug_prompt:
         pack_id = debug_ctx.get("register_pack_id") or "(none)"

@@ -30,7 +30,7 @@ from post_optimizer.shared.text import (
 from post_optimizer.ui.html_renderers import (
     render_word_diff_html,
 )
-from post_optimizer.ui.views.preview import _char_badge
+from post_optimizer.ui.views.preview import char_badge
 
 
 def render_telemetry_strip(
@@ -116,19 +116,28 @@ def render_judge_critique_tab(
             elif isinstance(candidate_content, str):
                 st.write(candidate_content)
                 st.markdown(
-                    _char_badge(candidate_content, platform), unsafe_allow_html=True
+                    char_badge(candidate_content, platform), unsafe_allow_html=True
                 )
 
-def _unique_chart_column_names(raw_names: List[str]) -> List[str]:
+def unique_chart_column_names(raw_names: List[str]) -> List[str]:
     """Ensure truncated category labels never collide in DataFrame columns."""
-    seen: Dict[str, int] = {}
+    seen_counts: Dict[str, int] = {}
+    used: set[str] = set()
     result: List[str] = []
     for name in raw_names:
         base = truncate_category_display(name, CATEGORY_DISPLAY_MAX_LENGTH)
-        count = seen.get(base, 0) + 1
-        seen[base] = count
-        result.append(base if count == 1 else f"{base} ({count})")
+        count = seen_counts.get(base, 0) + 1
+        candidate = base if count == 1 else f"{base} ({count})"
+        while candidate in used:
+            count += 1
+            candidate = f"{base} ({count})"
+        seen_counts[base] = count
+        used.add(candidate)
+        result.append(candidate)
     return result
+
+
+_unique_chart_column_names = unique_chart_column_names
 
 def render_diff_and_score_tab(
     original_text: str,
@@ -164,7 +173,7 @@ def render_diff_and_score_tab(
         st.metric("Best score", f"{max(weighted_scores):.2f}")
     with c3:
         improvement = max(weighted_scores) - weighted_scores[0]
-        st.metric("Net gain", f"{improvement:+.2f}", delta=f"{improvement:+.2f}")
+        st.metric("Best gain", f"{improvement:+.2f}")
 
     if len(weighted_scores) > 1:
         df_avg = pd.DataFrame(

@@ -8,6 +8,7 @@ from post_optimizer.config.container import AppContainer
 from post_optimizer.constants import (
     DEFAULT_PLATFORM_ID,
     DEFAULT_WORKSPACE_ID,
+    THREAD_NUMBERING_RESERVE,
     WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.core.drift_gate import evaluate_drift
@@ -76,18 +77,28 @@ def validate_post(
     facts = c.knowledge.list_facts(ws.id)
     _, ws_banned = format_fact_vault_for_prompt(facts)
     combined_banned = list(ws_banned)
+    seen_banned = {b.lower() for b in combined_banned}
     for phrase in extra_banned_phrases or []:
         p = str(phrase or "").strip()
-        if p and p.lower() not in {b.lower() for b in combined_banned}:
+        if p and p.lower() not in seen_banned:
+            seen_banned.add(p.lower())
             combined_banned.append(p)
 
     if prof.kind == "multi" or isinstance(content, (list, tuple)):
         parts = (
             [str(p) for p in content]
             if isinstance(content, (list, tuple))
-            else [p.strip() for p in str(content).split("\n---\n") if p.strip()]
+            else [
+                p.strip()
+                for p in str(content).replace("\r\n", "\n").split("\n---\n")
+                if p.strip()
+            ]
         )
-        per_item = prof.max_chars - 7 if prof.id == "x_thread" else prof.max_chars
+        per_item = (
+            prof.max_chars - THREAD_NUMBERING_RESERVE
+            if prof.id == "x_thread"
+            else prof.max_chars
+        )
         val = PostValidator.validate_multi(
             parts,
             platform=prof,

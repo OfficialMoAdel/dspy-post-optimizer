@@ -1,5 +1,6 @@
 """Pure leaf text predicates, length calculators, phrase matchers, and export formatters."""
 
+import functools
 import hashlib
 import re
 import unicodedata
@@ -101,7 +102,8 @@ def has_ai_preamble(tweet: str) -> bool:
     return any(lower.startswith(prefix) for prefix in AI_PREAMBLE_PREFIXES)
 
 
-def _phrase_pattern(phrase: str) -> re.Pattern[str]:
+@functools.lru_cache(maxsize=512)
+def phrase_pattern(phrase: str) -> re.Pattern[str]:
     """
     Build a case-insensitive regex matching English word boundaries and Arabic phrases
     tolerantly across hamza/alef variants (ا/أ/إ/آ/ٱ), teh marbuta (ة/ه), alef maqsura (ى/ي),
@@ -145,6 +147,9 @@ def _phrase_pattern(phrase: str) -> re.Pattern[str]:
     prefix = r"(?<![A-Za-z0-9_])" if starts_ascii_word else ""
     suffix = r"(?![A-Za-z0-9_])" if ends_ascii_word else ""
     return re.compile(f"{prefix}{body}{suffix}", re.IGNORECASE)
+
+
+_phrase_pattern = phrase_pattern
 
 
 def find_banned_phrases(

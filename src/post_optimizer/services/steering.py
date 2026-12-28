@@ -26,6 +26,7 @@ from post_optimizer.models import (
     Workspace,
 )
 from post_optimizer.platforms import get_steering_preset
+from post_optimizer.services.workspaces import resolve_container
 
 
 @dataclass
@@ -64,10 +65,12 @@ def apply_surgical_steering(
     container: Optional[AppContainer] = None,
 ) -> SteeringOutcome:
     """Apply one surgical steering chip (including deterministic Lock Hook when configured)."""
-    _ = container
     preset = get_steering_preset(preset_id)
     steer_lang = preset.force_language or output_language
     steer_dialect = preset.force_dialect or arabic_dialect
+    combined_input = "\n".join(
+        part for part in (original_concept, current_post) if part and part.strip()
+    )
     steer_ctx = build_platform_context_note(
         platform,
         persona,
@@ -75,9 +78,10 @@ def apply_surgical_steering(
         arabic_dialect=steer_dialect,
         fact_vault_text=fact_vault_text,
         register_pack=register_pack,
-        input_text=original_concept,
+        input_text=combined_input,
         workspace_glossary=workspace_glossary,
         warmth_level=warmth_level,
+        dialect_override=preset.force_dialect,
     )
     locked_prefix = (
         extract_first_line_hook(current_post) if preset.lock_first_line else ""
@@ -88,13 +92,19 @@ def apply_surgical_steering(
             steerer,
             platform.id,
             workspace_id=workspace.id,
+            base_dir=container.voice_artifacts.base_dir if container is not None else None,
         )
 
     style_examples: List[str] = list(manual_style_examples or [])
-    if voice_strategy in ("dynamic_few_shot", "hybrid") and history_records is not None:
+    if voice_strategy in ("dynamic_few_shot", "hybrid"):
+        effective_history = (
+            list(history_records)
+            if history_records is not None
+            else resolve_container(container).runs.list_runs(workspace.id)
+        )
         dyn_winners = retrieve_dynamic_few_shot_winners(
-            query_text=original_concept,
-            history_records=history_records,
+            query_text=original_concept or current_post,
+            history_records=effective_history,
             platform_id=platform.id,
             top_k=3,
             register_pack=register_pack,

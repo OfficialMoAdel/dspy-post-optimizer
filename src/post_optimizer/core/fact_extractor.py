@@ -149,12 +149,18 @@ class FactExtractorModule(dspy.Module):
         self.last_usage = extract_prediction_usage(pred)
         brief = str(getattr(pred, "brief_summary", "") or "").strip()
         raw_lines = getattr(pred, "fact_lines", None) or []
+        if isinstance(raw_lines, str):
+            raw_lines = raw_lines.splitlines()
+        elif not isinstance(raw_lines, (list, tuple)):
+            raw_lines = [str(raw_lines)]
 
         parsed: List[IngestedFactCandidate] = []
         seen: set[str] = set()
         for line in raw_lines:
-            txt = str(line or "").strip(" -•*")
-            if not txt:
+            if not isinstance(line, str):
+                continue
+            txt = line.strip(" -•*")
+            if len(txt) < 4:
                 continue
             m = re.match(r"^\[([^\]]+)\]\s*(.+)$", txt)
             if m:
@@ -166,9 +172,11 @@ class FactExtractorModule(dspy.Module):
                 )
             else:
                 cat, content = FACT_VAULT_CATEGORIES[0], txt
-            if content and content.lower() not in seen:
+            if len(content) >= 4 and content.lower() not in seen:
                 seen.add(content.lower())
                 parsed.append(IngestedFactCandidate(category=cat, content=content))
+                if len(parsed) >= 8:
+                    break
 
         return brief, parsed
 
@@ -188,8 +196,18 @@ def enrich_ingest_with_lm(
         if adapter is not None
         else dspy.context(lm=lm, track_usage=True)
     )
-    with ctx:
-        brief, llm_facts = mod(title=result.title, source_text=result.raw_text)
+    try:
+        with ctx:
+            brief, llm_facts = mod(title=result.title, source_text=result.raw_text)
+    except Exception as exc:
+        return result.model_copy(
+            update={
+                "warnings": [
+                    *result.warnings,
+                    f"AI fact refinement failed; kept deterministic facts: {exc}",
+                ]
+            }
+        )
     usage = collect_lm_history_usage(
         snap, lm, fallback_usage=mod.last_usage, pricing_map=pricing_map
     )

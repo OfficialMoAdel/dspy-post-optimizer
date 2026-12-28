@@ -3,7 +3,7 @@ Central configuration and constants for DSPy Social Content Optimizer v8 (DSPy 3
 Supports X (Single & Thread), LinkedIn, Instagram (Post & Carousel), and Facebook.
 """
 
-from typing import Dict, List
+from typing import Dict, List, Literal
 
 from post_optimizer.config.paths import (  # noqa: F401
     BACKUP_DIR,
@@ -20,26 +20,26 @@ from post_optimizer.config.paths import (  # noqa: F401
     SETTINGS_FILE,
     THREAD_CATEGORIES_FILE,
 )
-from post_optimizer.ui.theme import (  # noqa: F401
-    CATEGORY_DISPLAY_MAX_LENGTH,
-    CATEGORY_DISPLAY_TRUNCATION,
-    CATEGORY_IMPROVEMENT_MAX_LENGTH,
-    CHART_HEIGHT,
-    COLOR_BACKGROUND_DARK,
-    COLOR_FAILURE,
-    COLOR_NEUTRAL,
-    COLOR_PRIMARY,
-    COLOR_SUCCESS,
-    HISTORY_RECENT_COUNT,
-    HISTORY_RECENT_INDICATOR,
-    HISTORY_TRUNCATE_LENGTH,
-    INPUT_HEIGHT,
-    ITERATION_SLEEP_TIME,
-    MAIN_COL_INPUT,
-    MAIN_COL_STATS,
-    PAGE_LAYOUT,
-    PAGE_TITLE,
-)
+
+# Semantic UI Theme & Layout Constants (defined here so `ui.theme` depends on `constants`, never vice versa)
+COLOR_PRIMARY = "#2563EB"
+COLOR_BACKGROUND_DARK = "var(--secondary-background-color)"
+COLOR_SUCCESS = "#15803D"
+COLOR_FAILURE = "#DC2626"
+COLOR_NEUTRAL = "var(--text-color)"
+PAGE_TITLE = "Content Studio — DSPy Social Optimizer v13"
+PAGE_LAYOUT: Literal["centered", "wide"] = "wide"
+HISTORY_RECENT_INDICATOR = "🕐 "
+HISTORY_RECENT_COUNT = 3
+HISTORY_TRUNCATE_LENGTH = 75
+MAIN_COL_INPUT = 2
+MAIN_COL_STATS = 1
+CHART_HEIGHT = 400
+INPUT_HEIGHT = 130
+ITERATION_SLEEP_TIME = 0.05
+CATEGORY_DISPLAY_MAX_LENGTH = 30
+CATEGORY_DISPLAY_TRUNCATION = "..."
+CATEGORY_IMPROVEMENT_MAX_LENGTH = 50
 
 # Tweet & Multi-Part Configuration
 TWEET_MAX_LENGTH = 280

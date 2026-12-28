@@ -122,7 +122,7 @@ class _BaseIterativeOptimizer:
         if self.on_status is not None:
             self.on_status(message)
 
-    def _ctx(self, lm: dspy.LM):
+    def _ctx(self, lm: dspy.LM) -> Any:
         if self.adapter is not None:
             return dspy.context(lm=lm, adapter=self.adapter, track_usage=True)
         return dspy.context(lm=lm, track_usage=True)

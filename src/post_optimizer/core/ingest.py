@@ -45,7 +45,6 @@ from post_optimizer.models import IngestResult
 from post_optimizer.transport.http_client import (
     USER_AGENT,
     HttpTransportError,
-    read_bounded_response_text,
     safe_http_get,
 )
 from post_optimizer.transport.http_client import (
@@ -68,11 +67,6 @@ def validate_public_url(
         return _transport_validate_public_url(url, resolver=resolver)
     except HttpTransportError as exc:
         raise IngestError(str(exc)) from exc
-
-
-def _read_bounded_response_text(resp: Any, max_bytes: int) -> str:
-    """Read HTTP response text safely without buffering unbounded payloads into RAM."""
-    return read_bounded_response_text(resp, max_bytes=max_bytes)
 
 
 def _safe_http_get(

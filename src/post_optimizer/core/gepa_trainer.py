@@ -177,18 +177,26 @@ def _validate_workspace_id_for_path(workspace_id: str) -> str:
 def get_profile_path(
     platform_id: str,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
+    *,
+    base_dir: Optional[str] = None,
 ) -> str:
     return _store_get_profile_path(
-        platform_id, workspace_id=workspace_id, base_dir=COMPILED_PROFILES_DIR
+        platform_id,
+        workspace_id=workspace_id,
+        base_dir=base_dir if base_dir is not None else COMPILED_PROFILES_DIR,
     )
 
 
 def _get_meta_path(
     platform_id: str,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
+    *,
+    base_dir: Optional[str] = None,
 ) -> str:
     return _store_get_meta_path(
-        platform_id, workspace_id=workspace_id, base_dir=COMPILED_PROFILES_DIR
+        platform_id,
+        workspace_id=workspace_id,
+        base_dir=base_dir if base_dir is not None else COMPILED_PROFILES_DIR,
     )
 
 
@@ -199,7 +207,9 @@ def _extract_instructions_from_saved_json(path: str) -> str:
     chunks: List[str] = []
     for key, val in data.items():
         if isinstance(val, dict):
-            sig = val.get("signature") or {}
+            sig = val.get("signature")
+            if not isinstance(sig, dict):
+                sig = {}
             instr = sig.get("instructions") or val.get("instructions")
             if isinstance(instr, str) and instr.strip():
                 cleaned = sanitize_compiled_voice_instructions(instr)
@@ -211,17 +221,21 @@ def _extract_instructions_from_saved_json(path: str) -> str:
 def get_compiled_voice_instructions(
     platform_id: str,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
+    *,
+    base_dir: Optional[str] = None,
 ) -> str:
     """Read and sanitize the learned voice instructions for `(workspace_id, platform_id)`."""
     prof = get_platform_profile(platform_id)
-    path = get_profile_path(prof.id, workspace_id=workspace_id)
+    path = get_profile_path(prof.id, workspace_id=workspace_id, base_dir=base_dir)
     data = read_json_dict(path)
     if data is None:
         return ""
     parts: List[str] = []
     for val in data.values():
         if isinstance(val, dict):
-            sig = val.get("signature") or {}
+            sig = val.get("signature")
+            if not isinstance(sig, dict):
+                sig = {}
             instr = sig.get("instructions") or val.get("instructions")
             if isinstance(instr, str) and instr.strip():
                 cleaned = sanitize_compiled_voice_instructions(instr)
@@ -233,15 +247,17 @@ def get_compiled_voice_instructions(
 def get_profile_info(
     platform_id: str,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
+    *,
+    base_dir: Optional[str] = None,
 ) -> CompiledProfileInfo:
     prof = get_platform_profile(platform_id)
-    path = get_profile_path(prof.id, workspace_id=workspace_id)
+    path = get_profile_path(prof.id, workspace_id=workspace_id, base_dir=base_dir)
     exists = os.path.exists(path)
     info = CompiledProfileInfo(mode=prof.id, path=path, exists=exists)
     if not exists:
         return info
 
-    meta_path = _get_meta_path(prof.id, workspace_id=workspace_id)
+    meta_path = _get_meta_path(prof.id, workspace_id=workspace_id, base_dir=base_dir)
     meta = read_json_dict(meta_path)
     if meta is not None:
         try:
@@ -320,6 +336,8 @@ def apply_compiled_profile_to_module(
     module: Any,
     platform_id: str,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
+    *,
+    base_dir: Optional[str] = None,
 ) -> bool:
     """
     Apply a workspace/platform compiled voice profile to ANY generation module:
@@ -331,12 +349,12 @@ def apply_compiled_profile_to_module(
     Always preserves runtime platform/language/dialect/persona precedence.
     """
     prof = get_platform_profile(platform_id)
-    path = get_profile_path(prof.id, workspace_id=workspace_id)
+    path = get_profile_path(prof.id, workspace_id=workspace_id, base_dir=base_dir)
     if not os.path.exists(path):
         return False
 
     sanitized_voice = get_compiled_voice_instructions(
-        prof.id, workspace_id=workspace_id
+        prof.id, workspace_id=workspace_id, base_dir=base_dir
     )
     applied = False
 
@@ -754,6 +772,8 @@ def compile_voice_with_gepa(
     max_metric_calls: int = 16,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
     banned_phrases: Optional[Sequence[str]] = None,
+    *,
+    base_dir: Optional[str] = None,
 ) -> Tuple[CompiledProfileInfo, TokenUsage]:
     available, reason = is_gepa_available()
     if not available:
@@ -823,7 +843,7 @@ def compile_voice_with_gepa(
             best_val = round(float(max(scores)), 4)
             candidates_count = len(scores)
 
-    save_path = get_profile_path(prof.id, workspace_id=workspace_id)
+    save_path = get_profile_path(prof.id, workspace_id=workspace_id, base_dir=base_dir)
     compiled_program.save(save_path)
     _sanitize_saved_profile_json(save_path)
 
@@ -843,10 +863,11 @@ def compile_voice_with_gepa(
         "candidates_explored": candidates_count,
     }
     write_json_dict(
-        _get_meta_path(prof.id, workspace_id=workspace_id), meta_payload
+        _get_meta_path(prof.id, workspace_id=workspace_id, base_dir=base_dir),
+        meta_payload,
     )
 
-    return get_profile_info(prof.id, workspace_id=workspace_id), usage
+    return get_profile_info(prof.id, workspace_id=workspace_id, base_dir=base_dir), usage
 
 
 # Keep clean reference to outcome constants for external callers

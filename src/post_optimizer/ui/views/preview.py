@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import streamlit as st
 
-from post_optimizer.core.drift_gate import evaluate_drift, is_colloquial_dialect
+from post_optimizer.core.drift_gate import evaluate_drift
 from post_optimizer.models import (
     PlatformProfile,
     RegisterPack,
@@ -19,11 +19,12 @@ from post_optimizer.shared.text import (
     thread_tweet_max_length,
 )
 from post_optimizer.ui.html_renderers import (
+    pack_highlight_kwargs,
     render_ai_slop_highlighted_html,
 )
 
 
-def _char_badge(
+def char_badge(
     text: str, platform: PlatformProfile, custom_budget: Optional[int] = None
 ) -> str:
     budget = custom_budget if custom_budget is not None else platform.max_chars
@@ -45,6 +46,9 @@ def _char_badge(
         )
     return f'<span class="{css}">{eff}/{budget} chars</span>{fold_note}'
 
+
+_char_badge = char_badge
+
 def split_at_fold_line(text: str, fold_chars: Optional[int]) -> Tuple[str, str]:
     """
     Split a single-post text at the platform's visual '...see more' cutoff so creators
@@ -64,30 +68,9 @@ def _pack_highlight_kwargs(
     warmth_level: Optional[str] = None,
     language: Optional[str] = None,
 ) -> Dict[str, Any]:
-    if (language or "").strip().lower() == "en":
-        return {"anti_bot_patterns": []}
-    if register_pack is None:
-        return {}
-    from post_optimizer.platforms import resolve_effective_dialect
-
-    rules = register_pack.drift_rules
-    effective_dialect = resolve_effective_dialect(
-        arabic_dialect=register_pack.dialect,
-        register_pack=register_pack,
-        warmth_level=warmth_level,
+    return pack_highlight_kwargs(
+        register_pack, warmth_level=warmth_level, language=language
     )
-    is_colloquial = is_colloquial_dialect(effective_dialect)
-    return {
-        "anti_bot_patterns": list(rules.anti_bot_patterns) if rules.anti_bot_patterns else None,
-        "formal_drift_markers": (
-            list(rules.formal_drift_markers)
-            if is_colloquial and rules.formal_drift_markers
-            else None
-        ),
-        "over_colloquial_markers": (
-            list(rules.over_colloquial_markers) if rules.over_colloquial_markers else None
-        ),
-    }
 
 def render_preview_workspace(
     best_content: Union[str, List[str]],
@@ -137,10 +120,19 @@ def render_preview_workspace(
             for idx, c in enumerate(valid_angles)
         ]
         safe_idx = min(selected_angle_index, len(angle_labels) - 1)
+        radio_sig = (
+            st.session_state.get("current_run_id"),
+            tuple(c.get("draft", "") for c in valid_angles),
+        )
+        if (
+            st.session_state.get("_angle_radio_sync_sig") != radio_sig
+            or st.session_state.get("angle_switcher_radio") not in angle_labels
+        ):
+            st.session_state["_angle_radio_sync_sig"] = radio_sig
+            st.session_state["angle_switcher_radio"] = angle_labels[safe_idx]
         picked_label = st.radio(
             "Explore generated angles",
             options=angle_labels,
-            index=safe_idx,
             horizontal=True,
             key="angle_switcher_radio",
         )
@@ -188,36 +180,53 @@ def render_preview_workspace(
 
     # Inline Editor Mode
     if st.session_state.get("editing_anchor"):
+        edit_sig = (
+            st.session_state.get("current_run_id"),
+            platform.id,
+            tuple(best_content) if isinstance(best_content, list) else str(best_content),
+        )
+        sig_changed = st.session_state.get("_inline_edit_sync_sig") != edit_sig
+        if sig_changed:
+            st.session_state["_inline_edit_sync_sig"] = edit_sig
+
         if platform.kind == "multi" and isinstance(best_content, list):
             st.caption(
                 "Edit any part below. Saved changes immediately become the source of truth for Cascade."
             )
             edited_parts: List[str] = []
             for idx, part in enumerate(best_content):
+                part_key = f"inline_edit_part_{platform.id}_{idx}"
+                if sig_changed or part_key not in st.session_state:
+                    st.session_state[part_key] = part
                 val = st.text_area(
                     f"{platform.item_label} {idx + 1}/{len(best_content)}",
-                    value=part,
                     height=110,
-                    key=f"inline_edit_part_{platform.id}_{idx}",
+                    key=part_key,
                 )
                 edited_parts.append(val.strip())
             if st.button("Save changes", type="primary", key="save_inline_multi_btn"):
                 cleaned = [p for p in edited_parts if p]
                 if cleaned:
                     saved_edit = cleaned
+                else:
+                    st.warning("Content is empty — nothing was saved.")
         else:
             st.caption(
                 "Edit directly below. Saved changes immediately become the source of truth for Cascade and Diff."
             )
+            single_key = f"inline_edit_single_{platform.id}"
+            if sig_changed or single_key not in st.session_state:
+                st.session_state[single_key] = str(best_content)
             edited_str = st.text_area(
                 f"Edit {platform.item_label}",
-                value=str(best_content),
                 height=240,
-                key=f"inline_edit_single_{platform.id}",
+                key=single_key,
             )
             if st.button("Save changes", type="primary", key="save_inline_single_btn"):
                 if edited_str.strip():
                     saved_edit = edited_str.strip()
+                else:
+                    st.warning("Content is empty — nothing was saved.")
         return saved_edit, switched_angle_idx, None
 
     # Rendered Native Preview (Multi-Part vs Single with Fold Line & AI-Slop / Drift Highlighter)
@@ -231,6 +240,7 @@ def render_preview_workspace(
         )
         total = len(best_content)
         detected_slop_all: List[str] = []
+        seen_slop_lower: set[str] = set()
         for idx, part in enumerate(best_content):
             is_target = target_tweet_index == idx
             card_cls = "thread-card thread-card-target" if is_target else "thread-card"
@@ -242,7 +252,9 @@ def render_preview_workspace(
                 part, extra_phrases=banned_phrases, **hl_kwargs
             )
             for s in part_slop:
-                if s.lower() not in {x.lower() for x in detected_slop_all}:
+                low = s.lower()
+                if low not in seen_slop_lower:
+                    seen_slop_lower.add(low)
                     detected_slop_all.append(s)
             st.markdown(
                 f'<div class="{card_cls}">'

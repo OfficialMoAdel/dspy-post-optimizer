@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Tuple
 
 from post_optimizer.models import (
+    CompiledProfileInfo,
     ModelPricing,
     PersonaPreset,
     PlatformProfile,
@@ -19,9 +20,8 @@ class UiRuntimeDeps:
     and `post_optimizer.ui.cache.*` without hitting the live network.
     """
 
-    fetch_openrouter_models: Callable[..., Dict[str, str]]
-    cached_openrouter_catalog: Any
-    cached_get_profile_info: Callable[..., Any]
+    cached_openrouter_catalog: Callable[..., Tuple[Dict[str, str], Dict[str, ModelPricing]]]
+    cached_get_profile_info: Callable[..., CompiledProfileInfo]
     initialize_dspy: Callable[..., bool]
     get_dspy_lm: Callable[..., Any]
     get_evaluator_lm: Callable[..., Any]

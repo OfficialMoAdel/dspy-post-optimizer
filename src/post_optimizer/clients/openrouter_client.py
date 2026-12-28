@@ -10,7 +10,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from post_optimizer.constants import AVAILABLE_MODELS, OPENROUTER_API_BASE
 from post_optimizer.models import ModelPricing, TokenUsage
-from post_optimizer.shared.text import is_free_model_id  # noqa: F401
 
 
 def fetch_openrouter_catalog(

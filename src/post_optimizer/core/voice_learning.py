@@ -21,10 +21,6 @@ from post_optimizer.core.glossary import (
     normalize_arabic_text,
     tokenize_bilingual,
 )
-from post_optimizer.helpers import (
-    detect_ai_slop,
-    is_rtl_text,
-)
 from post_optimizer.models import (
     OptimizationRecord,
     RegisterPack,
@@ -33,8 +29,10 @@ from post_optimizer.models import (
     VoiceProfileRecord,
     VoiceStrategyMetrics,
 )
-
-_TOKEN_RE = re.compile(r"[\w\u0600-\u06FF]+", re.UNICODE)
+from post_optimizer.shared.text import (
+    detect_ai_slop,
+    is_rtl_text,
+)
 
 
 def _normalize_tokens(text: str) -> set[str]:

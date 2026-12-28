@@ -234,7 +234,7 @@ def cmd_cascade(
     want_debug = bool(args.debug_prompt or args.show_examples)
     with contextlib.redirect_stdout(sys.stderr):
         res = cascade_fn(
-            anchor_content=anchor_content,  # type: ignore[arg-type]
+            anchor_content=anchor_content,
             source_platform_id=args.source_platform,
             target_platform_ids=targets,
             original_concept=args.concept or "",
@@ -244,6 +244,7 @@ def cmd_cascade(
             arabic_dialect=args.dialect,
             register_pack_id=args.pack,
             warmth_level=args.warmth,
+            voice_strategy=args.voice_strategy,
             target_parts=args.parts,
             model=args.model,
             adapter_key=args.adapter,

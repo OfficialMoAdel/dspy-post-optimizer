@@ -93,7 +93,8 @@ def render_personal_pack_extractor_panel(
                         effective_raw = ""
                     else:
                         effective_raw = raw_upload.decode("utf-8", errors="replace")
-                except Exception:
+                except Exception as exc:
+                    st.warning(f"Could not read uploaded file: {exc}")
                     effective_raw = ""
 
         parsed_preview = parse_sample_posts(effective_raw)

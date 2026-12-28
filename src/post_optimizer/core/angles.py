@@ -6,6 +6,7 @@ Parallel Multi-Angle Exploration & Pairwise Tournament Optimizer (v9):
 - Returns winning draft + all valid alternatives for 1-click switching in Creator Studio
 """
 
+import inspect
 from typing import Any, Callable, Dict, List, Literal, Optional, Sequence, Tuple, Union
 
 import dspy
@@ -472,8 +473,29 @@ class PairwiseTournamentOptimizer:
             return dspy.context(lm=lm, adapter=self.adapter, track_usage=True)
         return dspy.context(lm=lm, track_usage=True)
 
-    def run(self, initial_text: str) -> PairwiseRunResult:
+    def run(
+        self,
+        initial_text: str,
+        *,
+        should_stop: Optional[Callable[[], bool]] = None,
+    ) -> PairwiseRunResult:
         initial_text = initial_text.strip()
+        if should_stop is not None and should_stop():
+            return PairwiseRunResult(
+                best_content="",
+                winner_index=0,
+                candidates=[],
+                matchups=[],
+                evaluation=None,
+                usage=TokenUsage(),
+                generator_inputs={
+                    "strategy": "pairwise_3_angle_tournament",
+                    "platform": self.platform.id,
+                    "polish_draft": self.polish_draft,
+                    "contenders_count": 0,
+                },
+                evaluator_inputs={"original_text": initial_text, "matchups": []},
+            )
         gen_lm = self.generator_lm.copy(
             temperature=GENERATOR_BASE_TEMPERATURE,
             rollout_id=self.run_seed * 10000 + 1,
@@ -538,7 +560,7 @@ class PairwiseTournamentOptimizer:
         champion_idx = 0
         eval_usage = TokenUsage()
 
-        if len(contenders) > 1:
+        if len(contenders) > 1 and not (should_stop is not None and should_stop()):
             self._emit_status(
                 f"⚖️ Running Pairwise Tournament across {len(contenders)} valid angles..."
             )
@@ -546,6 +568,8 @@ class PairwiseTournamentOptimizer:
             judge_fallback_usage = TokenUsage()
             with self._ctx(eval_lm):
                 for challenger_idx in range(1, len(contenders)):
+                    if should_stop is not None and should_stop():
+                        break
                     champ = contenders[champion_idx]
                     challenger = contenders[challenger_idx]
                     matchup = self.pairwise_judge(
@@ -574,7 +598,7 @@ class PairwiseTournamentOptimizer:
 
         # Single final scorecard call on the champion so Studio displays category breakdown
         final_eval = None
-        if self.evaluator is not None:
+        if self.evaluator is not None and not (should_stop is not None and should_stop()):
             self._emit_status("🧪 Scoring winning post against rubric...")
             snap_score = snapshot_lm_history(eval_lm)
             with self._ctx(eval_lm):
@@ -621,14 +645,40 @@ class PairwiseTournamentOptimizer:
         on_token: Optional[Callable[[str], None]] = None,
         should_stop: Optional[Callable[[], bool]] = None,
     ) -> OptimizationOutcome:
-        """Unified `ContentOptimizer.execute()` delegating to `self.run()`."""
-        _ = on_step, on_token, should_stop
+        """Unified `ContentOptimizer.execute()` delegating to `self.run()` with stage-level cancellation."""
+        _ = on_step, on_token
         prev_status = self.on_status
         if on_status is not None:
             self.on_status = on_status
+        stopped = False
+
+        def _check_stop() -> bool:
+            nonlocal stopped
+            if should_stop is not None and should_stop():
+                stopped = True
+                return True
+            return False
+
         try:
-            res = self.run(input_text)
+            if should_stop is not None:
+                try:
+                    sig = inspect.signature(self.run)
+                    accepts_stop = "should_stop" in sig.parameters or any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD
+                        for p in sig.parameters.values()
+                    )
+                except (TypeError, ValueError):
+                    accepts_stop = False
+                if accepts_stop:
+                    res = self.run(input_text, should_stop=_check_stop)
+                else:
+                    res = self.run(input_text)
+            else:
+                res = self.run(input_text)
         finally:
             if on_status is not None:
                 self.on_status = prev_status
-        return outcome_from_pairwise_result(res)
+        outcome = outcome_from_pairwise_result(res)
+        if stopped:
+            outcome = outcome.model_copy(update={"early_stopped": True})
+        return outcome

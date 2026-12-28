@@ -12,7 +12,9 @@ from post_optimizer.models import (
     VoiceProfileRecord,
     Workspace,
 )
-from post_optimizer.repositories.errors import StorageError  # noqa: F401
+
+# Public sentinel distinguishing omitted optional update arguments from explicit `None`
+UNSET: Any = object()
 
 
 class WorkspaceRepository(Protocol):
@@ -37,8 +39,8 @@ class RunRepository(Protocol):
     def update_run_feedback(
         self,
         run_id: int,
-        human_final_output: Any,
-        outcome_tag: Any,
+        human_final_output: Any = UNSET,
+        outcome_tag: Any = UNSET,
         *,
         clear_outcome_tag: bool = False,
     ) -> bool: ...

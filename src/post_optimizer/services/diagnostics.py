@@ -1,5 +1,6 @@
 """Isolated environment & runtime diagnostics service (`doctor`, zero direct socket/urllib)."""
 
+import hashlib
 import os
 import sys
 import time
@@ -12,7 +13,6 @@ from pydantic import BaseModel
 
 from post_optimizer.config.container import AppContainer
 from post_optimizer.constants import ENV_FILE
-from post_optimizer.lm_factory import get_api_key_fingerprint
 from post_optimizer.services.workspaces import resolve_container
 
 
@@ -60,8 +60,16 @@ def run_doctor(
     }
 
     c: Optional[AppContainer] = None
+    container_err: Optional[Exception] = None
     try:
         c = resolve_container(container)
+    except Exception as exc:
+        container_err = exc
+
+    try:
+        if c is None:
+            assert container_err is not None
+            raise container_err
         db = c.db
         journal_mode = db.get_journal_mode()
         schema_version = db.get_meta("schema_version") or "unknown"
@@ -83,8 +91,10 @@ def run_doctor(
         checks["database"] = {"ok": False, "error": str(exc)}
 
     try:
-        active_c = c or resolve_container(container)
-        packs = active_c.register_packs.list_packs()
+        if c is None:
+            assert container_err is not None
+            raise container_err
+        packs = c.register_packs.list_packs()
         checks["register_packs"] = {
             "ok": len(packs) >= 1,
             "count": len(packs),
@@ -100,25 +110,32 @@ def run_doctor(
 
     target_env = Path(env_file) if env_file is not None else ENV_FILE
     env_vals = dotenv_values(target_env) if target_env.exists() else {}
-    file_key_present = bool((env_vals.get("OPENROUTER_API_KEY") or "").strip())
-    env_key_present = bool((os.getenv("OPENROUTER_API_KEY") or "").strip())
-    key_source = (
-        "env_var"
-        if env_key_present
-        else ("env_file" if file_key_present else "missing")
+    file_key = (env_vals.get("OPENROUTER_API_KEY") or "").strip()
+    env_key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
+    effective_key = env_key or file_key
+    key_source = "env_var" if env_key else ("env_file" if file_key else "missing")
+    key_ok = bool(effective_key)
+    fingerprint = (
+        hashlib.sha256(effective_key.encode("utf-8")).hexdigest()[:12]
+        if effective_key
+        else "missing"
     )
-    key_ok = key_source != "missing"
     checks["api_key"] = {
         "ok": key_ok,
         "configured": key_ok,
         "source": key_source,
         "env_file_exists": target_env.exists(),
-        "fingerprint": get_api_key_fingerprint() if key_ok else "missing",
+        "fingerprint": fingerprint,
     }
 
     if check_network:
-        active_c = c or resolve_container(container)
-        checks["network"] = active_c.check_openrouter(timeout=5)
+        try:
+            if c is None:
+                assert container_err is not None
+                raise container_err
+            checks["network"] = c.check_openrouter(timeout=5)
+        except Exception as exc:
+            checks["network"] = {"ok": False, "error": str(exc)}
     else:
         checks["network"] = {"ok": True, "skipped": True}
 
@@ -131,18 +148,20 @@ def run_doctor(
         else:
             t0 = time.monotonic()
             try:
-                active_c = c or resolve_container(container)
-                settings = active_c.settings_rubrics.load_settings()
+                if c is None:
+                    assert container_err is not None
+                    raise container_err
+                settings = c.settings_rubrics.load_settings()
                 target_model = (model or "").strip() or str(
                     settings.get("selected_model")
                 )
                 target_adapter = (adapter_key or "").strip() or str(
                     settings.get("adapter") or "xml"
                 )
-                create_lm = lm_factory or active_c.create_lm
+                create_lm = lm_factory or c.create_lm
                 active_lm = live_lm or create_lm(target_model, use_cache=False)
                 with dspy.context(
-                    lm=active_lm, adapter=active_c.get_adapter(target_adapter)
+                    lm=active_lm, adapter=c.get_adapter(target_adapter)
                 ):
                     resp = active_lm("Reply with strictly: OK")
                 latency_ms = round((time.monotonic() - t0) * 1000, 1)

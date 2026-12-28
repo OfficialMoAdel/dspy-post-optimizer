@@ -38,24 +38,36 @@ from post_optimizer.models import (
     VoiceProfileRecord,
     Workspace,
 )
-from post_optimizer.platforms import get_platform_profile
+from post_optimizer.platforms import PLATFORM_PROFILES, get_platform_profile
 from post_optimizer.services.workspaces import resolve_container
+
+_LEGACY_PLATFORM_ALIASES = frozenset({"single", "thread"})
 
 
 def get_profile_path(
     platform_id: str,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
+    *,
+    container: Optional[AppContainer] = None,
 ) -> str:
     """Resolve compiled GEPA profile JSON path for `(workspace_id, platform_id)`."""
-    return _core_get_profile_path(platform_id, workspace_id=workspace_id)
+    base_dir = container.voice_artifacts.base_dir if container is not None else None
+    return _core_get_profile_path(
+        platform_id, workspace_id=workspace_id, base_dir=base_dir
+    )
 
 
 def get_profile_info(
     platform_id: str,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
+    *,
+    container: Optional[AppContainer] = None,
 ) -> CompiledProfileInfo:
     """Return compiled GEPA profile metadata for `(workspace_id, platform_id)`."""
-    return _core_get_profile_info(platform_id, workspace_id=workspace_id)
+    base_dir = container.voice_artifacts.base_dir if container is not None else None
+    return _core_get_profile_info(
+        platform_id, workspace_id=workspace_id, base_dir=base_dir
+    )
 
 
 def list_voice_profile_records(
@@ -84,8 +96,17 @@ def delete_compiled_voice_profile(
     container: Optional[AppContainer] = None,
 ) -> bool:
     """Coordinated dual-delete: remove GEPA artifact files from disk and clean SQLite `voice_profiles`."""
+    clean_pid = (platform_id or "").strip()
+    if (
+        clean_pid not in PLATFORM_PROFILES
+        and clean_pid not in _LEGACY_PLATFORM_ALIASES
+    ):
+        valid_ids = ", ".join(sorted(PLATFORM_PROFILES.keys()))
+        raise ValueError(
+            f"Unknown platform_id '{platform_id}'. Expected one of: {valid_ids}."
+        )
     c = resolve_container(container)
-    prof = get_platform_profile(platform_id)
+    prof = get_platform_profile(clean_pid)
     files_removed = c.voice_artifacts.delete_files(prof.id, workspace_id=workspace_id)
     deleted_rows = c.voice_profiles.delete_voice_profile(
         workspace_id, platform_id=prof.id, strategy="gepa"
@@ -122,6 +143,7 @@ def compile_and_register_voice_profile(
         max_metric_calls=max_metric_calls,
         workspace_id=workspace_id,
         banned_phrases=banned_phrases,
+        base_dir=c.voice_artifacts.base_dir,
     )
     c.voice_profiles.upsert_voice_profile(
         VoiceProfileRecord(
@@ -176,7 +198,9 @@ def prepare_style_and_voice(
         )
         style_examples = dyn + style_examples
 
-    profile_info = get_profile_info(platform_id, workspace_id=workspace.id)
+    profile_info = get_profile_info(
+        platform_id, workspace_id=workspace.id, container=container
+    )
     use_gepa = (
         use_compiled_voice
         and profile_info.exists

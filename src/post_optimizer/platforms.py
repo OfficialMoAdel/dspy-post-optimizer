@@ -4,7 +4,7 @@ Designed to serve both technical creators (X/LinkedIn) and businesses/brands (Fa
 in both English and Arabic.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from post_optimizer.constants import (
     DEFAULT_ARABIC_DIALECT,
@@ -508,15 +508,21 @@ def resolve_effective_dialect(
     arabic_dialect: str = DEFAULT_ARABIC_DIALECT,
     register_pack: Optional[RegisterPack] = None,
     warmth_level: Optional[str] = None,
+    dialect_override: Optional[str] = None,
 ) -> str:
     """
-    Resolve the single authoritative Arabic dialect across `register_pack`, `arabic_dialect`,
-    and `warmth_level` so prompts and Drift Gate never contradict each other.
+    Resolve the single authoritative Arabic dialect across `dialect_override`,
+    `register_pack`, `arabic_dialect`, and `warmth_level` so prompts and Drift Gate
+    never contradict each other.
+    - Explicit `dialect_override` (e.g., steering preset `force_dialect`) wins unconditionally.
     - `formal_calm` -> `formal_msa`
     - `white_arabic` -> `professional_modern`
     - `educated_egyptian` / `warm_brand` -> preserve active colloquial dialect (Egyptian/Gulf/Levantine)
       or shift non-colloquial defaults to `egyptian_colloquial`.
     """
+    clean_override = (dialect_override or "").strip()
+    if clean_override:
+        return clean_override
     base_dialect = (
         (register_pack.dialect if register_pack and register_pack.dialect else arabic_dialect)
         or DEFAULT_ARABIC_DIALECT
@@ -536,6 +542,15 @@ def resolve_effective_dialect(
 
 def get_steering_preset(preset_id: str) -> SteeringPreset:
     return STEERING_PRESETS[preset_id]
+
+
+if TYPE_CHECKING:
+    from post_optimizer.core.prompt_formatting import (
+        build_conditional_policy_lines as build_conditional_policy_lines,
+    )
+    from post_optimizer.core.prompt_formatting import (
+        build_platform_context_note as build_platform_context_note,
+    )
 
 
 def __getattr__(name: str) -> Any:

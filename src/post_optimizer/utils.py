@@ -5,9 +5,12 @@ Routes persistence through SQLite (WAL mode) with automatic one-time migration f
 """
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import dspy
+
+if TYPE_CHECKING:
+    from post_optimizer.config.container import AppContainer
 
 from post_optimizer import constants
 from post_optimizer.constants import (
@@ -70,7 +73,7 @@ from post_optimizer.storage import (
 _atomic_write_json = atomic_write_json
 
 
-def _resolve_db_context() -> Tuple[str, Path]:
+def resolve_db_context() -> Tuple[str, Path]:
     """
     Resolve active SQLite DB path and corresponding data directory.
     If tests monkeypatch `utils.DB_FILE` or any legacy `utils.*_FILE` path into a temp directory,
@@ -93,20 +96,23 @@ def _resolve_db_context() -> Tuple[str, Path]:
     return constants.DB_FILE, Path(constants.DATA_DIR)
 
 
+_resolve_db_context = resolve_db_context
+
+
 def ensure_database_migrated() -> MigrationReport:
     """Run idempotent one-time backup + JSON -> SQLite migration for the active DB context."""
-    db_path, data_dir = _resolve_db_context()
+    db_path, data_dir = resolve_db_context()
     return ensure_migrated(db_path=db_path, data_dir=data_dir)
 
 
 def get_database() -> Database:
     """Return the active SQLite WAL Database instance (auto-migrating legacy JSON once)."""
-    db_path, data_dir = _resolve_db_context()
+    db_path, data_dir = resolve_db_context()
     ensure_migrated(db_path=db_path, data_dir=data_dir)
     return Database(db_path=db_path)
 
 
-def get_container():
+def get_container() -> "AppContainer":
     """Return the active `AppContainer` Composition Root for the resolved DB context."""
     from post_optimizer.config.container import build_default_container
 
@@ -312,6 +318,8 @@ __all__ = [
     "StorageError",
     "atomic_write_json",
     "ensure_database_migrated",
+    "resolve_db_context",
+    "get_container",
     "get_database",
     "export_database_json",
     "save_cascade_outputs_for_run",

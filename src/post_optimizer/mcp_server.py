@@ -19,9 +19,13 @@ from post_optimizer.transport.mcp_stdio import (
     MAX_MCP_MESSAGE_BYTES,
     StdioTransport,
 )
-from post_optimizer.transport.mcp_stdio import read_exact as _read_exact
-from post_optimizer.transport.mcp_stdio import read_mcp_message as _read_mcp_message
-from post_optimizer.transport.mcp_stdio import write_mcp_message as _write_mcp_message
+from post_optimizer.transport.mcp_stdio import read_exact as _read_exact  # noqa: F401
+from post_optimizer.transport.mcp_stdio import (
+    read_mcp_message as _read_mcp_message,  # noqa: F401
+)
+from post_optimizer.transport.mcp_stdio import (
+    write_mcp_message as _write_mcp_message,  # noqa: F401
+)
 
 
 def main() -> int:
@@ -36,9 +40,6 @@ __all__ = [
     "PostOptimizerMCPServer",
     "SERVER_NAME",
     "StdioTransport",
-    "_read_exact",
-    "_read_mcp_message",
-    "_write_mcp_message",
     "main",
     "run_stdio_server",
 ]

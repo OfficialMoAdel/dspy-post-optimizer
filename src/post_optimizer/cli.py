@@ -30,10 +30,6 @@ from post_optimizer.controllers.cli.commands import (
 from post_optimizer.controllers.cli.formatting import (
     configure_utf8_streams as _configure_utf8_streams,
 )
-from post_optimizer.controllers.cli.formatting import (
-    emit_debug_output as _emit_debug_output,
-)
-from post_optimizer.controllers.cli.formatting import print_json as _print_json
 from post_optimizer.controllers.cli.parser import build_parser as _build_parser
 from post_optimizer.service import (
     add_fact_payload,
@@ -175,8 +171,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 __all__ = [
-    "_emit_debug_output",
-    "_print_json",
     "_resolve_input_text",
     "build_parser",
     "main",

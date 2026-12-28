@@ -6,7 +6,7 @@ Delegates to layer-appropriate modules:
 - `shared.settings` (`build_settings_dict`)
 - `core.telemetry` (isolated per-LM token & USD usage tracking)
 - `core.prompt_formatting` (DSPy prompt formatting)
-- `ui.html_renderers` (HTML diff & AI-slop highlighting)
+- `shared.html_renderers` (HTML diff & AI-slop highlighting)
 """
 
 from post_optimizer.core.prompt_formatting import (
@@ -19,13 +19,17 @@ from post_optimizer.core.prompt_formatting import (
     format_thread_for_prompt,
 )
 from post_optimizer.core.telemetry import (
-    _entry_cost_usd,
-    _is_entry_cache_hit,
-    _parse_usage_obj,
-    _usage_from_history_entries,
+    _entry_cost_usd,  # noqa: F401
+    _is_entry_cache_hit,  # noqa: F401
+    _parse_usage_obj,  # noqa: F401
+    _usage_from_history_entries,  # noqa: F401
     collect_lm_history_usage,
     extract_prediction_usage,
     snapshot_lm_history,
+)
+from post_optimizer.shared.html_renderers import (
+    render_ai_slop_highlighted_html,
+    render_word_diff_html,
 )
 from post_optimizer.shared.rubrics import (
     normalize_categories,
@@ -38,8 +42,8 @@ from post_optimizer.shared.text import (
     NUMBERED_LIST_LINE2_REGEX,
     URL_REGEX,
     URL_TRAILING_PUNCT,
-    _phrase_pattern,
-    _x_weighted_char_length,
+    _phrase_pattern,  # noqa: F401
+    _x_weighted_char_length,  # noqa: F401
     clean_tweet_text,
     detect_ai_slop,
     find_banned_phrases,
@@ -55,10 +59,6 @@ from post_optimizer.shared.text import (
     truncate_category_display,
     tweet_effective_length,
 )
-from post_optimizer.ui.html_renderers import (
-    render_ai_slop_highlighted_html,
-    render_word_diff_html,
-)
 
 __all__ = [
     "ARABIC_CHAR_REGEX",
@@ -66,12 +66,6 @@ __all__ = [
     "NUMBERED_LIST_LINE2_REGEX",
     "URL_REGEX",
     "URL_TRAILING_PUNCT",
-    "_entry_cost_usd",
-    "_is_entry_cache_hit",
-    "_parse_usage_obj",
-    "_phrase_pattern",
-    "_usage_from_history_entries",
-    "_x_weighted_char_length",
     "build_settings_dict",
     "clean_tweet_text",
     "collect_lm_history_usage",

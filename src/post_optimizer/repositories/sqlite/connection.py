@@ -1,5 +1,6 @@
 """SQLite connection management, WAL initialization, schema_meta, and shared cache."""
 
+import json
 import logging
 import sqlite3
 from contextlib import contextmanager
@@ -12,14 +13,17 @@ from post_optimizer.constants import (
     DEFAULT_ACTIVE_PLATFORMS,
     DEFAULT_ARABIC_DIALECT,
     DEFAULT_PERSONA_ID,
+    DEFAULT_REGISTER_PACK_ID,
     DEFAULT_WORKSPACE_ID,
     DEFAULT_WORKSPACE_NAME,
 )
+from post_optimizer.repositories.errors import StorageError
+from post_optimizer.repositories.protocols import UNSET
 
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = "3"
-_UNSET: Any = object()
+_UNSET: Any = UNSET
 INITIALIZED_DB_SIGS: Dict[str, Tuple[int, int, int]] = {}
 
 
@@ -136,6 +140,13 @@ CREATE TABLE IF NOT EXISTS input_history (
     created_at TEXT NOT NULL
 );
 
+DROP INDEX IF EXISTS idx_runs_workspace_created;
+DROP INDEX IF EXISTS idx_fact_vault_workspace;
+DROP INDEX IF EXISTS idx_glossary_workspace;
+DROP INDEX IF EXISTS idx_cascade_outputs_run;
+DROP INDEX IF EXISTS idx_voice_profiles_lookup;
+DROP INDEX IF EXISTS idx_input_history_workspace;
+
 CREATE INDEX IF NOT EXISTS idx_fact_vault_ws ON fact_vault(workspace_id, id);
 CREATE INDEX IF NOT EXISTS idx_glossary_ws ON glossary_entries(workspace_id, priority DESC, source);
 CREATE INDEX IF NOT EXISTS idx_runs_ws_id ON runs(workspace_id, id DESC);
@@ -161,15 +172,15 @@ class SqliteConnectionManager:
         self._init_schema_hook = init_schema_hook
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         if ensure_schema:
-            self._ensure_initialized_once()
+            self.ensure_initialized()
 
     def default_connect(self, *, set_wal: bool = False) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA synchronous = NORMAL")
         if set_wal:
             conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = NORMAL")
         return conn
 
     def connect(self, *, set_wal: bool = False) -> sqlite3.Connection:
@@ -177,7 +188,8 @@ class SqliteConnectionManager:
             return self._connect_hook(set_wal)
         return self.default_connect(set_wal=set_wal)
 
-    def _ensure_initialized_once(self) -> None:
+    def ensure_initialized(self) -> None:
+        """Idempotently initialize SQLite schema once per observed DB file signature."""
         resolved_key = str(Path(self.db_path).resolve())
         current_sig = db_file_sig(self.db_path)
         if current_sig is not None and INITIALIZED_DB_SIGS.get(resolved_key) == current_sig:
@@ -190,6 +202,9 @@ class SqliteConnectionManager:
         if after_sig is not None:
             INITIALIZED_DB_SIGS[resolved_key] = after_sig
 
+    def _ensure_initialized_once(self) -> None:
+        self.ensure_initialized()
+
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         conn = self.connect(set_wal=False)
@@ -201,7 +216,11 @@ class SqliteConnectionManager:
                 conn.rollback()
             except Exception as rb_exc:
                 logger.warning("SQLite rollback failed: %s", rb_exc)
-            raise exc
+            if isinstance(exc, StorageError):
+                raise
+            raise StorageError(
+                f"SQLite transaction failed ({self.db_path}): {exc}"
+            ) from exc
         finally:
             conn.close()
 
@@ -231,34 +250,36 @@ class SqliteConnectionManager:
                 conn.rollback()
             except Exception as rb_exc:
                 logger.warning("SQLite schema init rollback failed: %s", rb_exc)
-            raise exc
+            if isinstance(exc, StorageError):
+                raise
+            raise StorageError(
+                f"SQLite schema initialization failed ({self.db_path}): {exc}"
+            ) from exc
         finally:
             conn.close()
+        sig = db_file_sig(self.db_path)
+        if sig is not None:
+            INITIALIZED_DB_SIGS[str(Path(self.db_path).resolve())] = sig
 
     @staticmethod
     def ensure_default_workspace_conn(conn: sqlite3.Connection) -> None:
-        existing = conn.execute(
-            "SELECT id FROM workspaces WHERE id = ?", (DEFAULT_WORKSPACE_ID,)
-        ).fetchone()
-        if existing is None:
-            conn.execute(
-                """
-                INSERT INTO workspaces (
-                    id, name, active_platforms_json, default_persona,
-                    default_dialect, default_register_pack, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    DEFAULT_WORKSPACE_ID,
-                    DEFAULT_WORKSPACE_NAME,
-                    '["x_single","x_thread","linkedin_post","instagram_post","instagram_carousel","facebook_post"]',
-                    DEFAULT_PERSONA_ID,
-                    DEFAULT_ARABIC_DIALECT,
-                    "",
-                    now_str(),
-                ),
-            )
-        _ = DEFAULT_ACTIVE_PLATFORMS
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO workspaces (
+                id, name, active_platforms_json, default_persona,
+                default_dialect, default_register_pack, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                DEFAULT_WORKSPACE_ID,
+                DEFAULT_WORKSPACE_NAME,
+                json.dumps(list(DEFAULT_ACTIVE_PLATFORMS), ensure_ascii=False),
+                DEFAULT_PERSONA_ID,
+                DEFAULT_ARABIC_DIALECT,
+                DEFAULT_REGISTER_PACK_ID,
+                now_str(),
+            ),
+        )
 
     def get_journal_mode(self) -> str:
         with self.transaction() as conn:

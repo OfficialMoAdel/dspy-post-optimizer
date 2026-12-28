@@ -22,6 +22,8 @@ from post_optimizer.services.workspaces import (
     resolve_workspace,
 )
 
+ALLOWED_PACK_SAMPLE_EXTENSIONS = frozenset({".md", ".markdown", ".txt"})
+
 
 def _pack_store(
     container: AppContainer, custom_dir: Optional[str] = None
@@ -118,6 +120,11 @@ def extract_personal_pack_service(
         p = Path(file_path.strip()).expanduser()
         if not p.is_file():
             raise FileNotFoundError(f"Sample file not found: {p}")
+        if p.suffix.lower() not in ALLOWED_PACK_SAMPLE_EXTENSIONS:
+            raise ValueError(
+                f"Unsupported sample file type '{p.suffix or 'none'}'. "
+                f"Allowed: {', '.join(sorted(ALLOWED_PACK_SAMPLE_EXTENSIONS))}."
+            )
         if p.stat().st_size > max_file_bytes:
             raise ValueError(
                 f"Sample file '{p.name}' exceeds {max_file_bytes // (1024 * 1024)} MiB limit."

@@ -13,7 +13,12 @@ from post_optimizer.constants import (
 )
 from post_optimizer.core.prompt_formatting import build_platform_context_note
 from post_optimizer.lm_factory import get_dspy_adapter
-from post_optimizer.models import GlossaryEntry, RegisterPack, VoiceProfileRecord
+from post_optimizer.models import (
+    GlossaryEntry,
+    RegisterPack,
+    TokenUsage,
+    VoiceProfileRecord,
+)
 from post_optimizer.services.generation import build_optimizer
 from post_optimizer.services.routing import recommend_content_route
 from post_optimizer.services.runs import (
@@ -109,7 +114,7 @@ def render_composer_tab(
     if nudge_action == "dismiss":
         st.rerun()
     elif nudge_action == "refresh":
-        gepa_ok, _ = is_gepa_available()
+        gepa_ok, gepa_reason = is_gepa_available()
         if voice_strategy in ("gepa", "hybrid") and gepa_ok:
             with st.spinner(
                 f"Refreshing GEPA voice profile for {active_platform.short_label}..."
@@ -135,7 +140,7 @@ def render_composer_tab(
                         r_lm = deps.get_dspy_lm(
                             gen_model, temperature=0.8, use_cache=False
                         )
-                        compile_and_register_voice_profile(
+                        _, refresh_usage = compile_and_register_voice_profile(
                             platform_id=active_platform.id,
                             trainset=ds,
                             categories=active_categories,
@@ -149,6 +154,10 @@ def render_composer_tab(
                             banned_phrases=banned_phrases,
                             trained_on_count=voice_nudge.total_winners,
                         )
+                        st.session_state.run_token_usage = (
+                            st.session_state.run_token_usage + refresh_usage
+                        )
+                        st.session_state.last_error = ""
                         st.session_state.steer_notice = (
                             f"Refreshed GEPA voice profile from {voice_nudge.total_winners} winners."
                         )
@@ -160,6 +169,10 @@ def render_composer_tab(
                     st.session_state.last_error = (
                         f"Auto-voice refresh failed: {str(e)}"
                     )
+        elif voice_strategy == "gepa" and not gepa_ok:
+            st.session_state.last_error = (
+                f"Cannot refresh GEPA voice profile: {gepa_reason}"
+            )
         else:
             upsert_voice_profile_record(
                 VoiceProfileRecord(
@@ -172,6 +185,7 @@ def render_composer_tab(
                     trained_on_count=voice_nudge.total_winners,
                 )
             )
+            st.session_state.last_error = ""
             st.session_state.steer_notice = (
                 f"Voice snapshot refreshed with {voice_nudge.total_winners} real winners "
                 "(Dynamic Few-Shot active)."
@@ -241,7 +255,6 @@ def render_composer_tab(
     with opt_row_l:
         polish_draft = st.checkbox(
             "✨ Polish existing draft (keep as baseline contender)",
-            value=bool(st.session_state.get("polish_draft", False)),
             key="polish_draft",
             help="Enable only when the input above is already a finished post you want refined rather than raw notes.",
         )
@@ -299,13 +312,20 @@ def render_composer_tab(
                 router_lm = deps.get_evaluator_lm(
                     eval_model, use_cache=st.session_state.use_cache
                 )
+                route_usage: List[TokenUsage] = []
                 rec = recommend_content_route(
                     input_text=input_text.strip(),
                     active_platform_ids=active_platforms,
                     persona=active_persona,
                     router_lm=router_lm,
                     adapter=get_dspy_adapter(adapter_key),
+                    pricing_map=pricing_map,
+                    usage_out=route_usage,
                 )
+                if route_usage:
+                    st.session_state.run_token_usage = (
+                        st.session_state.run_token_usage + route_usage[0]
+                    )
                 st.session_state.route_recommendation = rec
                 st.rerun()
             except Exception as e:
@@ -315,12 +335,14 @@ def render_composer_tab(
         st.session_state.route_recommendation
     )
     if switched_anchor and switched_anchor in active_platforms:
-        st.session_state.platform_id = switched_anchor
+        resolved_anchor = SessionStateManager.workspace().select_platform(
+            switched_anchor, active_platforms=active_platforms
+        )
         if st.session_state.route_recommendation:
             st.session_state.thread_length = (
                 st.session_state.route_recommendation.suggested_parts
             )
-        deps.persist_current_settings(platform_id=switched_anchor)
+        deps.persist_current_settings(platform_id=resolved_anchor)
         SessionStateManager.reset_optimization_state()
         st.rerun()
 
@@ -341,6 +363,16 @@ def render_composer_tab(
             patience=patience,
             last_temp=st.session_state.last_temperature,
             token_usage=st.session_state.run_token_usage,
+        )
+
+    def _request_stop() -> None:
+        st.session_state.stop_requested = True
+
+    if st.session_state.optimization_running:
+        st.button(
+            "⏹ Stop optimization",
+            key="stop_optimization_btn",
+            on_click=_request_stop,
         )
 
     progress_placeholder = st.empty()
@@ -517,11 +549,7 @@ def render_composer_tab(
             workspace_id=active_workspace.id,
         )
 
-        SessionStateManager.reset_optimization_state()
-        SessionStateManager.update(
-            optimizing_text=input_text.strip(),
-            optimization_running=True,
-        )
+        SessionStateManager.composer().start_run_for_text(input_text)
         st.rerun()
 
     if st.session_state.optimization_running and st.session_state.optimizing_text:
@@ -603,6 +631,6 @@ def render_composer_tab(
 
     render_saved_results_history(
         st.session_state.optimization_history,
-        export_json_str=export_database_json(),
+        export_json_factory=export_database_json,
         workspace_id=active_workspace.id,
     )

@@ -72,7 +72,7 @@ def normalize_settings(
     merged.update(raw)
 
     valid_active = [
-        p for p in merged.get("active_platforms", []) if p in PLATFORM_PROFILES
+        p for p in (merged.get("active_platforms") or []) if p in PLATFORM_PROFILES
     ]
     if not valid_active:
         valid_active = list(DEFAULT_ACTIVE_PLATFORMS)

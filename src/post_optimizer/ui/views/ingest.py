@@ -2,6 +2,7 @@
 
 
 import html
+import logging
 from typing import Dict, Optional, Tuple
 
 import streamlit as st
@@ -21,6 +22,8 @@ from post_optimizer.services.workspaces import (
 from post_optimizer.ui.cache import (
     get_cached_dspy_lm,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def render_ingest_panel(
@@ -98,7 +101,10 @@ def render_ingest_panel(
 
                     st.session_state.last_ingest_result = res
                     st.rerun()
-                except (IngestError, Exception) as exc:
+                except IngestError as exc:
+                    st.error(f"Import failed: {exc}")
+                except Exception as exc:
+                    logger.exception("Unexpected error during content ingest")
                     st.error(f"Import failed: {exc}")
 
         current_res: Optional[IngestResult] = st.session_state.get("last_ingest_result")
