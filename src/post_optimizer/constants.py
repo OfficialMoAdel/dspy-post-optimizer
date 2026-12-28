@@ -3,8 +3,43 @@ Central configuration and constants for DSPy Social Content Optimizer v8 (DSPy 3
 Supports X (Single & Thread), LinkedIn, Instagram (Post & Carousel), and Facebook.
 """
 
-from pathlib import Path
 from typing import Dict, List
+
+from post_optimizer.config.paths import (  # noqa: F401
+    BACKUP_DIR,
+    CATEGORIES_FILE,
+    COMPILED_PROFILES_DIR,
+    DATA_DIR,
+    DB_FILE,
+    ENV_FILE,
+    HISTORY_FILE,
+    OPTIMIZATION_HISTORY_FILE,
+    PLATFORM_CATEGORIES_FILE,
+    PROJECT_ROOT,
+    REGISTER_PACKS_DIR,
+    SETTINGS_FILE,
+    THREAD_CATEGORIES_FILE,
+)
+from post_optimizer.ui.theme import (  # noqa: F401
+    CATEGORY_DISPLAY_MAX_LENGTH,
+    CATEGORY_DISPLAY_TRUNCATION,
+    CATEGORY_IMPROVEMENT_MAX_LENGTH,
+    CHART_HEIGHT,
+    COLOR_BACKGROUND_DARK,
+    COLOR_FAILURE,
+    COLOR_NEUTRAL,
+    COLOR_PRIMARY,
+    COLOR_SUCCESS,
+    HISTORY_RECENT_COUNT,
+    HISTORY_RECENT_INDICATOR,
+    HISTORY_TRUNCATE_LENGTH,
+    INPUT_HEIGHT,
+    ITERATION_SLEEP_TIME,
+    MAIN_COL_INPUT,
+    MAIN_COL_STATS,
+    PAGE_LAYOUT,
+    PAGE_TITLE,
+)
 
 # Tweet & Multi-Part Configuration
 TWEET_MAX_LENGTH = 280
@@ -18,23 +53,6 @@ THREAD_NUMBERING_RESERVE = 7  # Reserves room for "\n\n10/10"
 MIN_SCORE = 1
 MAX_SCORE = 9
 DEFAULT_SCORE = 5
-
-# Project & Data Directory Paths
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-ENV_FILE = PROJECT_ROOT / ".env"
-DATA_DIR = PROJECT_ROOT / "data"
-
-DB_FILE = str(DATA_DIR / "post_optimizer.db")
-BACKUP_DIR = str(DATA_DIR / "backups")
-
-CATEGORIES_FILE = str(DATA_DIR / "categories.json")
-THREAD_CATEGORIES_FILE = str(DATA_DIR / "thread_categories.json")
-PLATFORM_CATEGORIES_FILE = str(DATA_DIR / "platform_categories.json")
-SETTINGS_FILE = str(DATA_DIR / "settings.json")
-HISTORY_FILE = str(DATA_DIR / "input_history.json")
-OPTIMIZATION_HISTORY_FILE = str(DATA_DIR / "optimization_history.json")
-COMPILED_PROFILES_DIR = str(DATA_DIR / "compiled_profiles")
-REGISTER_PACKS_DIR = str(DATA_DIR / "register_packs")
 
 # Workspace, Fact Vault & Voice Learning Defaults (Phase 2 / v10)
 DEFAULT_WORKSPACE_ID = "default"
@@ -217,28 +235,6 @@ AI_PREAMBLE_PREFIXES: List[str] = [
     "بالتأكيد! إليك",
     "بالتأكيد، إليك",
 ]
-
-# Semantic UI Theme Colors (Light & Dark harmonious)
-COLOR_PRIMARY = "#2563EB"
-COLOR_BACKGROUND_DARK = "var(--secondary-background-color)"
-COLOR_SUCCESS = "#15803D"
-COLOR_FAILURE = "#DC2626"
-COLOR_NEUTRAL = "var(--text-color)"
-
-# UI Configuration
-PAGE_TITLE = "Content Studio — DSPy Social Optimizer v13"
-PAGE_LAYOUT = "wide"
-HISTORY_RECENT_INDICATOR = "🕐 "
-HISTORY_RECENT_COUNT = 3
-HISTORY_TRUNCATE_LENGTH = 75
-MAIN_COL_INPUT = 2
-MAIN_COL_STATS = 1
-CHART_HEIGHT = 400
-INPUT_HEIGHT = 130
-ITERATION_SLEEP_TIME = 0.05
-CATEGORY_DISPLAY_MAX_LENGTH = 30
-CATEGORY_DISPLAY_TRUNCATION = "..."
-CATEGORY_IMPROVEMENT_MAX_LENGTH = 50
 
 # Phase 3: Ingest & Multi-Angle Weekly Campaign Defaults
 INGEST_MAX_BYTES = 5 * 1024 * 1024  # 5 MiB max download/upload size
