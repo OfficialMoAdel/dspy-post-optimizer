@@ -103,9 +103,11 @@ def render_ingest_panel(
                     st.rerun()
                 except IngestError as exc:
                     st.error(f"Import failed: {exc}")
-                except Exception as exc:
+                except Exception:
                     logger.exception("Unexpected error during content ingest")
-                    st.error(f"Import failed: {exc}")
+                    st.error(
+                        "Import failed due to an unexpected error. Check the logs for details."
+                    )
 
         current_res: Optional[IngestResult] = st.session_state.get("last_ingest_result")
         if current_res is not None:

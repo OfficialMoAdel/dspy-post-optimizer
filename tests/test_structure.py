@@ -1,5 +1,6 @@
 """Smoke tests verifying src-layout imports, data/ path resolution, and platform rules."""
 
+import os
 from pathlib import Path
 
 from post_optimizer.constants import (
@@ -20,7 +21,8 @@ from post_optimizer.platforms import PLATFORM_PROFILES, get_platform_profile
 
 def test_paths_resolve_into_data_dir() -> None:
     assert (PROJECT_ROOT / "pyproject.toml").exists()
-    assert DATA_DIR == PROJECT_ROOT / "data"
+    if not os.environ.get("POST_OPTIMIZER_DATA_DIR"):
+        assert DATA_DIR == PROJECT_ROOT / "data"
     assert Path(SETTINGS_FILE).parent == DATA_DIR
     assert Path(COMPILED_PROFILES_DIR).parent == DATA_DIR
 

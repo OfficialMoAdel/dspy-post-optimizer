@@ -437,5 +437,4 @@ def render_route_recommendation(rec: Optional[RouteRecommendation]) -> Optional[
             if st.button("Dismiss", key="dismiss_route", width="stretch"):
                 st.session_state.route_recommendation = None
                 st.rerun()
-        return chosen_anchor
-    return None
+    return chosen_anchor

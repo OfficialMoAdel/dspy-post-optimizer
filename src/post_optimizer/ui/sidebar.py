@@ -107,17 +107,27 @@ def render_sidebar_configuration(deps: UiRuntimeDeps) -> StudioRuntimeConfig:
             ):
                 clean_name = new_ws_name.strip()
                 if clean_name:
-                    created = create_workspace(
-                        clean_name,
-                        active_platforms=list(st.session_state.active_platforms),
-                        default_persona=st.session_state.persona_id,
-                        default_dialect=st.session_state.arabic_dialect,
-                        default_register_pack=st.session_state.get(
+                    valid_pack_ids = {p.id for p in list_register_packs()}
+                    raw_pack_id = str(
+                        st.session_state.get(
                             "register_pack_id", DEFAULT_REGISTER_PACK_ID
-                        ),
-                    )
-                    deps.switch_active_workspace(created)
-                    st.rerun()
+                        )
+                        or ""
+                    ).strip()
+                    safe_pack_id = raw_pack_id if raw_pack_id in valid_pack_ids else ""
+                    try:
+                        created = create_workspace(
+                            clean_name,
+                            active_platforms=list(st.session_state.active_platforms),
+                            default_persona=st.session_state.persona_id,
+                            default_dialect=st.session_state.arabic_dialect,
+                            default_register_pack=safe_pack_id,
+                        )
+                    except ValueError as exc:
+                        st.error(str(exc))
+                    else:
+                        deps.switch_active_workspace(created)
+                        st.rerun()
                 else:
                     st.warning("Enter a workspace name first.")
 

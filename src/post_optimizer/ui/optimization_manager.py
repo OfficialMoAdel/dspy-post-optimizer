@@ -12,7 +12,7 @@ from typing import Any
 import streamlit as st
 
 from post_optimizer.constants import DEFAULT_WORKSPACE_ID, ITERATION_SLEEP_TIME
-from post_optimizer.core.optimizer_contract import ContentOptimizer, adapt_optimizer
+from post_optimizer.core.optimizer_contract import adapt_optimizer
 from post_optimizer.models import (
     OptimizationOutcome,
     OptimizationRecord,
@@ -27,7 +27,7 @@ from post_optimizer.ui.session_state_manager import SessionStateManager
 class OptimizationManager:
     """Manages optimization execution, live streaming/progress updates, and persistence."""
 
-    def __init__(self, optimizer: ContentOptimizer) -> None:
+    def __init__(self, optimizer: Any) -> None:
         self.optimizer = optimizer
 
     def _persist_run_record(
@@ -94,6 +94,19 @@ class OptimizationManager:
         used_compiled_voice: bool,
         run_timestamp: str,
     ) -> None:
+        has_content = (
+            any(str(p).strip() for p in outcome.best_content)
+            if isinstance(outcome.best_content, list)
+            else bool(str(outcome.best_content or "").strip())
+        )
+        if outcome.early_stopped and not has_content:
+            if outcome.usage.total_tokens > 0 or outcome.usage.calls > 0:
+                st.session_state.run_token_usage = outcome.usage
+            st.session_state.completion_message = (
+                f"⏹ **{platform.short_label} Optimization stopped by user.**"
+            )
+            return
+
         progress_placeholder.progress(1.0)
         best_score = (
             outcome.evaluation.weighted_score()
@@ -136,11 +149,17 @@ class OptimizationManager:
         )
         if outcome.last_error:
             st.session_state.last_error = outcome.last_error
-        st.session_state.completion_message = (
-            f"✓ **{platform.short_label} Ready ({strategy_tag})**{voice_tag}"
-            f"{angles_note}{score_note} | "
-            f"Usage: **{outcome.usage.formatted_summary()}**"
-        )
+        if outcome.early_stopped:
+            st.session_state.completion_message = (
+                f"⏹ **{platform.short_label} Stopped early ({strategy_tag}) — kept best draft**"
+                f"{score_note} | Usage: **{outcome.usage.formatted_summary()}**"
+            )
+        else:
+            st.session_state.completion_message = (
+                f"✓ **{platform.short_label} Ready ({strategy_tag})**{voice_tag}"
+                f"{angles_note}{score_note} | "
+                f"Usage: **{outcome.usage.formatted_summary()}**"
+            )
 
     def run_optimization(
         self,
@@ -280,11 +299,30 @@ class OptimizationManager:
             return
 
         if steps_seen == 0:
+            has_outcome_payload = (
+                any(str(p).strip() for p in outcome.best_content)
+                if isinstance(outcome.best_content, list)
+                else bool(str(outcome.best_content or "").strip())
+            ) or outcome.evaluation is not None
+            if has_outcome_payload:
+                self._finalize_single_shot(
+                    outcome,
+                    input_text=input_text,
+                    platform=platform,
+                    progress_placeholder=progress_placeholder,
+                    used_compiled_voice=used_compiled_voice,
+                    run_timestamp=run_timestamp,
+                )
+                return
             if outcome.last_error:
                 st.session_state.last_error = outcome.last_error
             elif outcome.early_stopped:
                 st.session_state.completion_message = (
                     f"⏹ **{platform.short_label} Optimization stopped before first step.**"
+                )
+            else:
+                st.session_state.last_error = (
+                    f"Optimization produced no steps for {platform.short_label}."
                 )
             return
 

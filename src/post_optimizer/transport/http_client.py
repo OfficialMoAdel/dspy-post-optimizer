@@ -5,6 +5,7 @@ and hop-validated redirect following.
 """
 
 import ipaddress
+import os
 import socket
 import sys
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple, Union
@@ -222,13 +223,13 @@ class _PinnedIPHTTPAdapter(HTTPAdapter):
 
         class _PinnedHTTPConnection(HTTPConnection):
             def _new_conn(self) -> socket.socket:
-                if self.proxy is not None:
+                if getattr(self, "proxy", None) is not None:
                     return super()._new_conn()
                 return _connect_pinned_ips(self, pinned)
 
         class _PinnedHTTPSConnection(HTTPSConnection):
             def _new_conn(self) -> socket.socket:
-                if self.proxy is not None:
+                if getattr(self, "proxy", None) is not None:
                     return super()._new_conn()
                 return _connect_pinned_ips(self, pinned)
 
@@ -311,6 +312,13 @@ def safe_http_get(
                     )
                 else:
                     active_session = requests.Session()
+                    allow_proxy = (
+                        os.environ.get("POST_OPTIMIZER_INGEST_ALLOW_PROXY", "")
+                        .strip()
+                        .lower()
+                        in ("1", "true", "yes")
+                    )
+                    active_session.trust_env = allow_proxy
                     adapter = _PinnedIPHTTPAdapter(current_ips)
                     active_session.mount("http://", adapter)
                     active_session.mount("https://", adapter)

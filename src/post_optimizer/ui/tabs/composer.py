@@ -367,6 +367,11 @@ def render_composer_tab(
 
     def _request_stop() -> None:
         st.session_state.stop_requested = True
+        st.session_state.optimization_running = False
+        if not st.session_state.get("completion_message"):
+            st.session_state.completion_message = (
+                f"⏹ **{active_platform.short_label} Optimization stopped by user.**"
+            )
 
     if st.session_state.optimization_running:
         st.button(

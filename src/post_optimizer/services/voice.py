@@ -38,10 +38,12 @@ from post_optimizer.models import (
     VoiceProfileRecord,
     Workspace,
 )
-from post_optimizer.platforms import PLATFORM_PROFILES, get_platform_profile
+from post_optimizer.platforms import (
+    PLATFORM_ALIASES,
+    PLATFORM_PROFILES,
+    get_platform_profile,
+)
 from post_optimizer.services.workspaces import resolve_container
-
-_LEGACY_PLATFORM_ALIASES = frozenset({"single", "thread"})
 
 
 def get_profile_path(
@@ -99,9 +101,11 @@ def delete_compiled_voice_profile(
     clean_pid = (platform_id or "").strip()
     if (
         clean_pid not in PLATFORM_PROFILES
-        and clean_pid not in _LEGACY_PLATFORM_ALIASES
+        and clean_pid not in PLATFORM_ALIASES
     ):
-        valid_ids = ", ".join(sorted(PLATFORM_PROFILES.keys()))
+        valid_ids = ", ".join(
+            sorted(PLATFORM_PROFILES.keys() | PLATFORM_ALIASES.keys())
+        )
         raise ValueError(
             f"Unknown platform_id '{platform_id}'. Expected one of: {valid_ids}."
         )

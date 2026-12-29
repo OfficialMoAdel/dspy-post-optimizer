@@ -60,6 +60,8 @@ module = [
     "fitz.*",
     "pypdf.*",
     "PyPDF2.*",
+    "requests.*",
+    "yaml.*",
 ]
 ignore_missing_imports = true
 

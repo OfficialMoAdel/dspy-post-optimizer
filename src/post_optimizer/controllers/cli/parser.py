@@ -14,6 +14,7 @@ from post_optimizer.constants import (
     GLOSSARY_KINDS,
     MAX_THREAD_LENGTH,
     MIN_THREAD_LENGTH,
+    VOICE_STRATEGIES,
     WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.controllers.cli.commands import (
@@ -33,23 +34,7 @@ from post_optimizer.controllers.cli.commands import (
 from post_optimizer.platforms import PLATFORM_PROFILES
 
 CommandHandler = Callable[[argparse.Namespace], int]
-
-_KNOWN_CLI_COMMANDS = frozenset(
-    {
-        "workspaces",
-        "packs",
-        "glossary",
-        "facts",
-        "doctor",
-        "validate",
-        "ingest",
-        "generate",
-        "campaign",
-        "cascade",
-        "export",
-        "mcp",
-    }
-)
+_VOICE_STRATEGY_CHOICES = tuple(VOICE_STRATEGIES.values())
 
 
 def _bounded_parts(value: str) -> int:
@@ -81,7 +66,8 @@ def _make_csv_validator(
             raise argparse.ArgumentTypeError(
                 f"Unknown {label} ID(s): {', '.join(unknown)}. Valid: {allowed_display}."
             )
-        return ",".join(items)
+        deduped = list(dict.fromkeys(items))
+        return ",".join(deduped)
 
     return _validate
 
@@ -95,9 +81,6 @@ def build_parser(
 ) -> argparse.ArgumentParser:
     """Build the top-level CLI `ArgumentParser` wired to `handlers` (or defaults)."""
     h = dict(handlers or {})
-    unknown_handlers = sorted(set(h) - _KNOWN_CLI_COMMANDS)
-    if unknown_handlers:
-        raise ValueError(f"Unknown CLI handler(s): {', '.join(unknown_handlers)}")
 
     parser = argparse.ArgumentParser(
         prog="post-optimizer",
@@ -285,7 +268,7 @@ def build_parser(
     g_p.add_argument(
         "--voice-strategy",
         default=None,
-        choices=["dynamic_few_shot", "gepa", "hybrid"],
+        choices=_VOICE_STRATEGY_CHOICES,
     )
     g_p.add_argument("--polish-draft", action="store_true")
     g_p.add_argument("--parts", type=_bounded_parts, default=5)
@@ -335,7 +318,7 @@ def build_parser(
     c_p.add_argument(
         "--voice-strategy",
         default=None,
-        choices=["dynamic_few_shot", "gepa", "hybrid"],
+        choices=_VOICE_STRATEGY_CHOICES,
     )
     c_p.add_argument("--parts", type=_bounded_parts, default=5)
     c_p.add_argument("--model", default=None)
@@ -387,7 +370,7 @@ def build_parser(
     cas_p.add_argument(
         "--voice-strategy",
         default=None,
-        choices=["dynamic_few_shot", "gepa", "hybrid"],
+        choices=_VOICE_STRATEGY_CHOICES,
     )
     cas_p.add_argument("--parts", type=_bounded_parts, default=5)
     cas_p.add_argument("--model", default=None)
@@ -413,5 +396,9 @@ def build_parser(
     # mcp
     m_p = sub.add_parser("mcp", help="Run the STDIO MCP server for IDEs / Obsidian")
     m_p.set_defaults(func=h.get("mcp", cmd_mcp))
+
+    unknown_handlers = sorted(set(h) - set(sub.choices))
+    if unknown_handlers:
+        raise ValueError(f"Unknown CLI handler(s): {', '.join(unknown_handlers)}")
 
     return parser

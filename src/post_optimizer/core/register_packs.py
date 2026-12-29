@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Set
 
 from post_optimizer.constants import REGISTER_PACKS_DIR
 from post_optimizer.models import RegisterPack
+from post_optimizer.platforms import PLATFORM_ALIASES
 from post_optimizer.repositories.register_pack_store import (
     BUNDLED_REGISTER_PACKS_DIR,
     delete_custom_register_pack_files,
@@ -126,8 +127,7 @@ def get_platform_register_shift(pack: RegisterPack, platform_id: str) -> str:
     """Return the platform-specific tone/register shift directive for `platform_id`."""
     if not pack or not pack.platform_register_shifts:
         return ""
-    alias_map = {"single": "x_single", "thread": "x_thread"}
-    resolved = alias_map.get(platform_id, platform_id)
+    resolved = PLATFORM_ALIASES.get(platform_id, platform_id)
     return (pack.platform_register_shifts.get(resolved) or "").strip()
 
 
@@ -136,9 +136,6 @@ def prompt_warmth_label(warmth_id: str, dialect: str) -> str:
     if warmth_id == "educated_egyptian" and dialect != "egyptian_colloquial":
         return "educated_colloquial"
     return warmth_id
-
-
-_prompt_warmth_label = prompt_warmth_label
 
 
 def format_register_pack_context(

@@ -15,6 +15,7 @@ Two-layer design acting as a calm "Anti-Bot & Formal-Drift Radar" rather than a 
      preventing false positives on short mixed EN/AR X tweets.
 """
 
+import functools
 import hashlib
 import math
 import re
@@ -153,6 +154,7 @@ def count_arabic_letters(text: str) -> int:
     return len(_ARABIC_LETTER_RE.findall(normalized))
 
 
+@functools.lru_cache(maxsize=512)
 def compile_arabic_tolerant_pattern(raw_pattern: str) -> re.Pattern[str]:
     """
     Compile a pattern string with:

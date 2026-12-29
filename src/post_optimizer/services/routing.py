@@ -8,8 +8,8 @@ from post_optimizer.config.container import AppContainer
 from post_optimizer.constants import DEFAULT_ADAPTER
 from post_optimizer.core.router import ContentRouterModule
 from post_optimizer.core.telemetry import collect_lm_history_usage, snapshot_lm_history
+from post_optimizer.lm_factory import get_dspy_adapter
 from post_optimizer.models import ModelPricing, PersonaPreset, RouteRecommendation, TokenUsage
-from post_optimizer.services.workspaces import resolve_container
 
 
 def recommend_content_route(
@@ -29,10 +29,11 @@ def recommend_content_route(
     if not active_platform_ids:
         raise ValueError("active_platform_ids must contain at least one platform ID.")
     resolved_adapter = adapter
-    if resolved_adapter is None and (container is not None or adapter_key is not None):
-        resolved_adapter = resolve_container(container).get_adapter(
-            adapter_key or DEFAULT_ADAPTER
-        )
+    if resolved_adapter is None:
+        if container is not None:
+            resolved_adapter = container.get_adapter(adapter_key or DEFAULT_ADAPTER)
+        elif adapter_key is not None:
+            resolved_adapter = get_dspy_adapter(adapter_key)
     router = router_module or ContentRouterModule()
     ctx_kwargs: dict[str, Any] = {"lm": router_lm, "track_usage": True}
     if resolved_adapter is not None:
@@ -49,14 +50,8 @@ def recommend_content_route(
             collect_lm_history_usage(
                 snap,
                 router_lm,
-                fallback_usage=router.last_usage,
+                fallback_usage=getattr(router, "last_usage", None),
                 pricing_map=pricing_map,
             )
         )
     return rec
-
-
-def resolve_adapter_for_route(
-    adapter_key: str, *, container: Optional[AppContainer] = None
-) -> Any:
-    return resolve_container(container).get_adapter(adapter_key)

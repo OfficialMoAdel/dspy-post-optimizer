@@ -9,9 +9,6 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import dspy
 
-if TYPE_CHECKING:
-    from post_optimizer.config.container import AppContainer
-
 from post_optimizer import constants
 from post_optimizer.constants import (
     CATEGORIES_FILE,
@@ -68,6 +65,9 @@ from post_optimizer.storage import (
     add_optimization_record,
     add_to_input_history,
 )
+
+if TYPE_CHECKING:
+    from post_optimizer.config.container import AppContainer
 
 # Backwards-compatible alias for tests/callers
 _atomic_write_json = atomic_write_json

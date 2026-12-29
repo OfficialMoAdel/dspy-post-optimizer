@@ -10,7 +10,9 @@ import dspy
 from post_optimizer.core.validators import PostValidator, repair_lm_context
 from post_optimizer.helpers import (
     clean_tweet_text,
+    collect_lm_history_usage,
     extract_prediction_usage,
+    snapshot_lm_history,
     strip_leading_numbering,
 )
 from post_optimizer.models import (
@@ -62,6 +64,7 @@ def repair_single_draft(
         custom_max_chars if custom_max_chars is not None else prof.max_chars
     )
     usage_delta = TokenUsage()
+    snap = snapshot_lm_history(active_lm) if active_lm is not None else None
     try:
         pred, usage_delta = _invoke_repair(
             predictor=predictor,
@@ -83,6 +86,13 @@ def repair_single_draft(
         )
         return text, visual, validation, usage_delta
     except Exception as exc:
+        if (
+            active_lm is not None
+            and snap is not None
+            and usage_delta.total_tokens == 0
+            and usage_delta.calls == 0
+        ):
+            usage_delta = collect_lm_history_usage(snap, active_lm)
         return (
             "",
             "",
@@ -111,6 +121,7 @@ def repair_multi_draft(
 ) -> Tuple[List[str], str, ValidationResult, TokenUsage]:
     """Run one targeted multi-part repair call and validate deterministically."""
     usage_delta = TokenUsage()
+    snap = snapshot_lm_history(active_lm) if active_lm is not None else None
     try:
         pred, usage_delta = _invoke_repair(
             predictor=predictor,
@@ -137,6 +148,13 @@ def repair_multi_draft(
         )
         return parts, visual, validation, usage_delta
     except Exception as exc:
+        if (
+            active_lm is not None
+            and snap is not None
+            and usage_delta.total_tokens == 0
+            and usage_delta.calls == 0
+        ):
+            usage_delta = collect_lm_history_usage(snap, active_lm)
         return (
             [],
             "",

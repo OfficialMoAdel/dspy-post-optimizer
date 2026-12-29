@@ -7,6 +7,7 @@ from post_optimizer.constants import (
     DEFAULT_WORKSPACE_ID,
     FACT_VAULT_CATEGORIES,
     GLOSSARY_KINDS,
+    VOICE_STRATEGIES,
     WARMTH_LEVEL_ORDER,
 )
 from post_optimizer.platforms import PLATFORM_PROFILES
@@ -17,7 +18,7 @@ SERVER_NAME = "post-optimizer"
 _PLATFORM_ENUM = list(PLATFORM_PROFILES.keys())
 _WARMTH_ENUM = ["auto", *WARMTH_LEVEL_ORDER]
 
-_VOICE_STRATEGY_ENUM = ["dynamic_few_shot", "gepa", "hybrid"]
+_VOICE_STRATEGY_ENUM = list(VOICE_STRATEGIES.values())
 
 MCP_TOOLS: List[Dict[str, Any]] = [
     {

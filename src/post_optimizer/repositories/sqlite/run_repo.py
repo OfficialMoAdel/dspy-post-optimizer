@@ -1,6 +1,7 @@
 """SQLite repository for optimization runs, cascade outputs, and input history."""
 
 import json
+import logging
 import sqlite3
 from typing import Any, Callable, ContextManager, List, Optional, Sequence, Union
 
@@ -16,6 +17,24 @@ from post_optimizer.models import (
     OptimizationRecord,
 )
 from post_optimizer.repositories.sqlite.connection import _UNSET, now_str
+
+logger = logging.getLogger(__name__)
+
+
+def _safe_json_dict(raw: Optional[str], label: str) -> dict[str, Any]:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except Exception as exc:
+        logger.warning("Skipping malformed JSON in %s: %s", label, exc)
+        return {}
+    if not isinstance(parsed, dict):
+        logger.warning(
+            "Expected JSON object in %s, got %s", label, type(parsed).__name__
+        )
+        return {}
+    return parsed
 
 
 def encode_output(value: Optional[Union[str, List[str]]]) -> Optional[str]:
@@ -47,8 +66,13 @@ class SqliteRunRepository:
 
     @staticmethod
     def row_to_optimization_record(row: sqlite3.Row) -> OptimizationRecord:
-        tokens_meta = json.loads(row["tokens_json"] or "{}")
-        models_meta = json.loads(row["models_json"] or "{}")
+        run_id = row["id"]
+        tokens_meta = _safe_json_dict(
+            row["tokens_json"], f"runs[{run_id}].tokens_json"
+        )
+        models_meta = _safe_json_dict(
+            row["models_json"], f"runs[{run_id}].models_json"
+        )
         ai_best = decode_output(row["ai_best_output"])
         human_final = decode_output(row["human_final_output"])
         pid = row["platform_id"] or "x_single"

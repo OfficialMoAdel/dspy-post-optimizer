@@ -479,10 +479,12 @@ STEERING_PRESETS: Dict[str, SteeringPreset] = {
 }
 
 
+PLATFORM_ALIASES: Dict[str, str] = {"single": "x_single", "thread": "x_thread"}
+
+
 def get_platform_profile(platform_id: str) -> PlatformProfile:
     """Resolve platform_id (including legacy 'single'/'thread') to its PlatformProfile."""
-    alias_map = {"single": "x_single", "thread": "x_thread"}
-    resolved = alias_map.get(platform_id, platform_id)
+    resolved = PLATFORM_ALIASES.get(platform_id, platform_id)
     return PLATFORM_PROFILES.get(resolved, PLATFORM_PROFILES[DEFAULT_PLATFORM_ID])
 
 

@@ -70,7 +70,7 @@ def load_register_pack_file(path: Path) -> RegisterPack:
         data = json.loads(raw_text)
     elif suffix in (".yaml", ".yml"):
         try:
-            import yaml  # type: ignore[import-untyped]
+            import yaml
         except ImportError as exc:
             raise RuntimeError(
                 f"YAML register pack '{path.name}' requires PyYAML; use JSON for zero-dependency packs."

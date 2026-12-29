@@ -287,6 +287,7 @@ def delete_compiled_profile(
     workspace_id: str = DEFAULT_WORKSPACE_ID,
     *,
     sync_db: bool = True,
+    base_dir: Optional[str] = None,
 ) -> bool:
     """
     Compatibility wrapper (Expand phase): deletes compiled profile artifacts from disk via
@@ -295,7 +296,7 @@ def delete_compiled_profile(
     prof = get_platform_profile(platform_id)
     ws = _validate_workspace_id_for_path(workspace_id)
     removed = delete_profile_files(
-        prof.id, workspace_id=ws, base_dir=COMPILED_PROFILES_DIR
+        prof.id, workspace_id=ws, base_dir=base_dir or COMPILED_PROFILES_DIR
     )
 
     if sync_db:

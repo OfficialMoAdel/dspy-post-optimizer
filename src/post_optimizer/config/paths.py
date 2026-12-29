@@ -9,8 +9,12 @@ from pathlib import Path
 
 # src/post_optimizer/config/paths.py -> parents[3] == repository / project root
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-ENV_FILE = Path(os.environ.get("POST_OPTIMIZER_ENV_FILE") or (PROJECT_ROOT / ".env"))
-DATA_DIR = Path(os.environ.get("POST_OPTIMIZER_DATA_DIR") or (PROJECT_ROOT / "data"))
+ENV_FILE = Path(
+    os.environ.get("POST_OPTIMIZER_ENV_FILE") or (PROJECT_ROOT / ".env")
+).expanduser()
+DATA_DIR = Path(
+    os.environ.get("POST_OPTIMIZER_DATA_DIR") or (PROJECT_ROOT / "data")
+).expanduser()
 
 DB_FILE = str(DATA_DIR / "post_optimizer.db")
 BACKUP_DIR = str(DATA_DIR / "backups")

@@ -46,13 +46,19 @@ def get_openrouter_api_key() -> str:
     return file_key
 
 
+def fingerprint_api_key(api_key: Optional[str]) -> str:
+    """Compute a short non-reversible SHA-256 fingerprint for an API key (or 'missing')."""
+    clean = (api_key or "").strip()
+    return hashlib.sha256(clean.encode("utf-8")).hexdigest()[:12] if clean else "missing"
+
+
 def get_api_key_fingerprint() -> str:
     """Short hash of the active API key for safe cache invalidation without exposing secrets."""
     try:
         key = get_openrouter_api_key()
     except ValueError:
         return "missing"
-    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+    return fingerprint_api_key(key)
 
 
 def get_available_adapters() -> Dict[str, str]:

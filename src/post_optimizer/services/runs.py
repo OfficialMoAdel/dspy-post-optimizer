@@ -1,6 +1,6 @@
 """Optimization run history, feedback updates, cascade outputs, input history, and JSON export service."""
 
-from typing import Any, List, Optional, Sequence, Union
+from typing import List, Optional, Sequence, Union
 
 from post_optimizer.config.container import AppContainer
 from post_optimizer.constants import (
@@ -13,7 +13,7 @@ from post_optimizer.models import (
     CascadeOutputRecord,
     OptimizationRecord,
 )
-from post_optimizer.repositories.protocols import UNSET
+from post_optimizer.repositories.protocols import UNSET, _UnsetType
 from post_optimizer.services.workspaces import resolve_container
 
 
@@ -37,8 +37,8 @@ def sync_runs(
 
 def update_run_feedback(
     run_id: int,
-    human_final_output: Union[str, List[str], None, Any] = UNSET,
-    outcome_tag: Union[str, None, Any] = UNSET,
+    human_final_output: Union[str, List[str], None, _UnsetType] = UNSET,
+    outcome_tag: Union[str, None, _UnsetType] = UNSET,
     *,
     clear_outcome_tag: bool = False,
     container: Optional[AppContainer] = None,

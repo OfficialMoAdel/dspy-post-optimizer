@@ -202,9 +202,6 @@ class SqliteConnectionManager:
         if after_sig is not None:
             INITIALIZED_DB_SIGS[resolved_key] = after_sig
 
-    def _ensure_initialized_once(self) -> None:
-        self.ensure_initialized()
-
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         conn = self.connect(set_wal=False)
@@ -216,7 +213,7 @@ class SqliteConnectionManager:
                 conn.rollback()
             except Exception as rb_exc:
                 logger.warning("SQLite rollback failed: %s", rb_exc)
-            if isinstance(exc, StorageError):
+            if not isinstance(exc, sqlite3.Error):
                 raise
             raise StorageError(
                 f"SQLite transaction failed ({self.db_path}): {exc}"
@@ -225,6 +222,47 @@ class SqliteConnectionManager:
             conn.close()
 
     def init_schema(self) -> None:
+        # Fast read-only probe so WAL checkpoint ctime_ns bumps never take write locks on steady-state DBs
+        probe_conn = self.connect(set_wal=False)
+        try:
+            ver_row = probe_conn.execute(
+                "SELECT value FROM schema_meta WHERE key = 'schema_version'"
+            ).fetchone()
+            ws_row = probe_conn.execute(
+                "SELECT 1 FROM workspaces WHERE id = ?", (DEFAULT_WORKSPACE_ID,)
+            ).fetchone()
+            mode_row = probe_conn.execute("PRAGMA journal_mode").fetchone()
+            legacy_idx = probe_conn.execute(
+                """
+                SELECT 1 FROM sqlite_master
+                WHERE type = 'index' AND name IN (
+                    'idx_runs_workspace_created',
+                    'idx_fact_vault_workspace',
+                    'idx_glossary_workspace',
+                    'idx_cascade_outputs_run',
+                    'idx_voice_profiles_lookup',
+                    'idx_input_history_workspace'
+                )
+                LIMIT 1
+                """
+            ).fetchone()
+            if (
+                ver_row is not None
+                and str(ver_row["value"]) == SCHEMA_VERSION
+                and ws_row is not None
+                and mode_row is not None
+                and str(mode_row[0]).lower() == "wal"
+                and legacy_idx is None
+            ):
+                sig = db_file_sig(self.db_path)
+                if sig is not None:
+                    INITIALIZED_DB_SIGS[str(Path(self.db_path).resolve())] = sig
+                return
+        except sqlite3.OperationalError:
+            pass
+        finally:
+            probe_conn.close()
+
         conn = self.connect(set_wal=True)
         try:
             conn.executescript(_SCHEMA_SQL)

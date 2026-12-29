@@ -110,7 +110,13 @@ def read_mcp_message(
                     framing="lsp",
                     recoverable=True,
                 ) from exc
-            if length < 0 or length > max_bytes:
+            if length < 0:
+                raise McpFramingError(
+                    f"Content-Length {length} out of bounds (0..{max_bytes}).",
+                    framing="lsp",
+                    recoverable=True,
+                )
+            if length > max_bytes:
                 raise McpFramingError(
                     f"Content-Length {length} out of bounds (0..{max_bytes}).",
                     framing="lsp",
@@ -177,7 +183,7 @@ class StdioTransport:
                     exc.framing if isinstance(exc, McpFramingError) else "lsp"
                 )
                 recoverable = (
-                    exc.recoverable if isinstance(exc, McpFramingError) else True
+                    exc.recoverable if isinstance(exc, McpFramingError) else False
                 )
                 write_mcp_message(
                     self._writer,

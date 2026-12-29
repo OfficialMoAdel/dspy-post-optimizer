@@ -13,8 +13,13 @@ from post_optimizer.models import (
     Workspace,
 )
 
+
 # Public sentinel distinguishing omitted optional update arguments from explicit `None`
-UNSET: Any = object()
+class _UnsetType:
+    pass
+
+
+UNSET = _UnsetType()
 
 
 class WorkspaceRepository(Protocol):

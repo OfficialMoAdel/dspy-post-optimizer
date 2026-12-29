@@ -3,7 +3,7 @@ Workspace, Fact Vault, Preferred Glossary, Platform Rubrics, and Settings servic
 (zero Streamlit, zero direct SQLite).
 """
 
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 from post_optimizer.config.container import AppContainer, build_default_container
 from post_optimizer.constants import (
@@ -23,6 +23,7 @@ from post_optimizer.core.glossary import (
     format_glossary_for_prompt,
     match_glossary_entries,
     merge_glossary_entries,
+    normalize_phrase_key,
 )
 from post_optimizer.core.prompt_formatting import format_fact_vault_for_prompt
 from post_optimizer.models import (
@@ -190,7 +191,7 @@ def create_workspace(
         suffix += 1
 
     valid_platforms: List[str] = []
-    seen_plats: set[str] = set()
+    seen_plats: Set[str] = set()
     for p in active_platforms or DEFAULT_ACTIVE_PLATFORMS:
         if p in PLATFORM_PROFILES and p not in seen_plats:
             seen_plats.add(p)
@@ -353,8 +354,20 @@ def add_glossary_entry(
         raise ValueError("Both 'source' and 'target' are required for a glossary entry.")
     clean_kind = kind if kind in GLOSSARY_KINDS else "prefer_arabic"
     clean_variants = [str(v).strip() for v in (variants or []) if str(v).strip()]
+    norm_source = normalize_phrase_key(clean_source)
+    existing = next(
+        (
+            item
+            for item in c.knowledge.list_glossary(ws.id)
+            if normalize_phrase_key(item.source) == norm_source
+        ),
+        None,
+    )
+    if existing is not None and variants is None:
+        clean_variants = list(existing.variants)
     return c.knowledge.upsert_glossary_entry(
         GlossaryEntry(
+            id=existing.id if existing is not None else None,
             workspace_id=ws.id,
             source=clean_source,
             target=clean_target,

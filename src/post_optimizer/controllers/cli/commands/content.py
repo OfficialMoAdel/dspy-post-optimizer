@@ -5,9 +5,13 @@ import contextlib
 import json
 import sys
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, List, Optional, Union
 
-from post_optimizer.constants import DEFAULT_WORKSPACE_ID, INGEST_MAX_BYTES
+from post_optimizer.constants import (
+    CAMPAIGN_MIN_ANGLES,
+    DEFAULT_WORKSPACE_ID,
+    INGEST_MAX_BYTES,
+)
 from post_optimizer.controllers.cli.formatting import emit_debug_output, print_json
 from post_optimizer.platforms import get_platform_profile
 from post_optimizer.service import (
@@ -161,6 +165,12 @@ def cmd_campaign(
         if args.angles
         else None
     )
+    if angles is not None and len(angles) < CAMPAIGN_MIN_ANGLES:
+        print(
+            f"[Note] --angles received {len(angles)} unique angle(s); "
+            f"campaign generator will pad to {CAMPAIGN_MIN_ANGLES} angles using defaults.",
+            file=sys.stderr,
+        )
     want_debug = bool(args.debug_prompt or args.show_examples)
     with contextlib.redirect_stdout(sys.stderr):
         res = campaign_fn(
@@ -225,7 +235,7 @@ def cmd_cascade(
         raise ValueError("Provide --text, --file, or pipe anchor post text via stdin.")
 
     src_prof = get_platform_profile(args.source_platform)
-    anchor_content: object = (
+    anchor_content: Union[str, List[str]] = (
         [p.strip() for p in raw.replace("\r\n", "\n").split("\n---\n") if p.strip()]
         if src_prof.kind == "multi"
         else raw

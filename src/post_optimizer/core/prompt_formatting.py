@@ -181,6 +181,15 @@ def build_platform_context_note(
         warmth_level=warmth_level,
         dialect_override=dialect_override,
     )
+    warmth_resolved_dialect = resolve_effective_dialect(
+        arabic_dialect=arabic_dialect,
+        register_pack=register_pack,
+        warmth_level=warmth_level,
+        dialect_override=None,
+    )
+    dialect_override_conflicts = bool((dialect_override or "").strip()) and (
+        effective_dialect != warmth_resolved_dialect
+    )
     dialect = get_arabic_dialect_preset(effective_dialect)
     warmth_preset = get_warmth_preset(warmth_level)
     lang_norm = (language or "").strip().lower()
@@ -216,7 +225,11 @@ def build_platform_context_note(
     )
     lines.append(lang_rule)
 
-    if warmth_preset is not None and not is_strict_english and not (dialect_override or "").strip():
+    if (
+        warmth_preset is not None
+        and not is_strict_english
+        and not dialect_override_conflicts
+    ):
         pack_dialect = register_pack.dialect if register_pack is not None else effective_dialect
         pack_warmth_lbl = (
             prompt_warmth_label(register_pack.warmth_level, pack_dialect)
@@ -235,11 +248,16 @@ def build_platform_context_note(
 
     if register_pack is not None and not is_strict_english:
         lines.append("")
+        effective_pack_warmth = (
+            None
+            if dialect_override_conflicts
+            else (warmth_preset.id if warmth_preset else None)
+        )
         lines.append(
             format_register_pack_context(
                 register_pack,
                 platform.id,
-                warmth_override=warmth_preset.id if warmth_preset else None,
+                warmth_override=effective_pack_warmth,
             )
         )
 

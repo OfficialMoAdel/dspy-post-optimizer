@@ -200,12 +200,19 @@ def enrich_ingest_with_lm(
         with ctx:
             brief, llm_facts = mod(title=result.title, source_text=result.raw_text)
     except Exception as exc:
+        failed_usage = collect_lm_history_usage(
+            snap,
+            lm,
+            fallback_usage=getattr(mod, "last_usage", None),
+            pricing_map=pricing_map,
+        )
         return result.model_copy(
             update={
                 "warnings": [
                     *result.warnings,
                     f"AI fact refinement failed; kept deterministic facts: {exc}",
-                ]
+                ],
+                "usage": result.usage + failed_usage,
             }
         )
     usage = collect_lm_history_usage(

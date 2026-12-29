@@ -29,31 +29,31 @@ ALLOWED_INGEST_ROOTS_ENV = "POST_OPTIMIZER_ALLOWED_INGEST_ROOTS"
 def _validate_local_ingest_path(raw_path: str) -> Path:
     """Validate local file path existence, extension allowlist, and optional root allowlist."""
     p = Path(raw_path.strip()).expanduser()
-    if not p.is_file():
+    resolved = p.resolve()
+    if not resolved.is_file():
         raise IngestError(f"File not found: {p}")
 
-    ext = p.suffix.lower()
+    ext = resolved.suffix.lower()
     if ext not in ALLOWED_INGEST_EXTENSIONS:
         raise IngestError(
-            f"Unsupported file type '{p.suffix or 'none'}'. "
+            f"Unsupported file type '{resolved.suffix or 'none'}'. "
             f"Allowed: {', '.join(sorted(ALLOWED_INGEST_EXTENSIONS))}."
         )
 
     raw_roots = (os.environ.get(ALLOWED_INGEST_ROOTS_ENV) or "").strip()
     if raw_roots:
-        resolved = p.resolve()
         allowed_roots = [
             Path(r.strip()).expanduser().resolve()
             for r in raw_roots.split(os.pathsep)
             if r.strip()
         ]
-        if allowed_roots and not any(
+        if not allowed_roots or not any(
             resolved == root or root in resolved.parents for root in allowed_roots
         ):
             raise IngestError(
                 f"Access denied: '{p.name}' is outside allowed ingest roots ({ALLOWED_INGEST_ROOTS_ENV})."
             )
-    return p
+    return resolved
 
 
 def ingest_source(

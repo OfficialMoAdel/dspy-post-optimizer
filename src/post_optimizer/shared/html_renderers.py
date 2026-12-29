@@ -1,6 +1,11 @@
-"""Pure-Python HTML presentation helpers for AI-slop/drift highlighting and word-level diffs (zero Streamlit)."""
+"""
+Pure-Python HTML presentation helpers for AI-slop/drift highlighting and word-level diffs (zero Streamlit).
+Note: Uses lazy imports into `core.drift_gate` and `platforms` for Arabic pattern catalogs;
+core modules must not import this module at top level.
+"""
 
 import difflib
+import functools
 import html
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -8,6 +13,12 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from post_optimizer.constants import AI_SLOP_PHRASES_AR, AI_SLOP_PHRASES_EN
 from post_optimizer.models import RegisterPack
 from post_optimizer.shared.text import phrase_pattern
+
+
+@functools.lru_cache(maxsize=64)
+def _combined_phrase_regex(phrases: Tuple[str, ...]) -> re.Pattern[str]:
+    sub_patterns = [phrase_pattern(p).pattern for p in phrases]
+    return re.compile("|".join(f"(?:{pat})" for pat in sub_patterns), re.IGNORECASE)
 
 
 def pack_highlight_kwargs(
@@ -106,8 +117,7 @@ def render_ai_slop_highlighted_html(
             )
 
     if deduped:
-        sub_patterns = [phrase_pattern(p).pattern for p in deduped]
-        combined = re.compile("|".join(f"(?:{pat})" for pat in sub_patterns), re.IGNORECASE)
+        combined = _combined_phrase_regex(tuple(deduped))
         for m in combined.finditer(text):
             _add_match(
                 m.start(),
