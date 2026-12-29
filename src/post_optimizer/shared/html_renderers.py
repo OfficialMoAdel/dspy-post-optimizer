@@ -15,8 +15,8 @@ from post_optimizer.models import RegisterPack
 from post_optimizer.shared.text import phrase_pattern
 
 
-@functools.lru_cache(maxsize=16)
-def _combined_phrase_regex(phrases: Tuple[str, ...]) -> re.Pattern[str]:
+def _normalize_phrases(phrases: Sequence[str]) -> Tuple[str, ...]:
+    """Strip, case-insensitively deduplicate, and sort phrases longest-first."""
     deduped: List[str] = []
     seen: set[str] = set()
     for raw in phrases:
@@ -24,10 +24,16 @@ def _combined_phrase_regex(phrases: Tuple[str, ...]) -> re.Pattern[str]:
         if cleaned and cleaned.lower() not in seen:
             seen.add(cleaned.lower())
             deduped.append(cleaned)
-    if not deduped:
-        return re.compile(r"(?!)")
     deduped.sort(key=len, reverse=True)
-    sub_patterns = [phrase_pattern(p).pattern for p in deduped]
+    return tuple(deduped)
+
+
+@functools.lru_cache(maxsize=16)
+def _combined_phrase_regex(phrases: Tuple[str, ...]) -> re.Pattern[str]:
+    normalized = _normalize_phrases(phrases)
+    if not normalized:
+        return re.compile(r"(?!)")
+    sub_patterns = [phrase_pattern(p).pattern for p in normalized]
     return re.compile("|".join(f"(?:{pat})" for pat in sub_patterns), re.IGNORECASE)
 
 
@@ -93,14 +99,7 @@ def render_ai_slop_highlighted_html(
     if extra_phrases:
         catalog.extend(extra_phrases)
 
-    deduped: List[str] = []
-    seen: set[str] = set()
-    for item in catalog:
-        cleaned = str(item or "").strip()
-        if cleaned and cleaned.lower() not in seen:
-            seen.add(cleaned.lower())
-            deduped.append(cleaned)
-    deduped.sort(key=len, reverse=True)
+    deduped = _normalize_phrases(catalog)
 
     spans: List[Tuple[int, int, str, str]] = []
 
@@ -127,7 +126,7 @@ def render_ai_slop_highlighted_html(
             )
 
     if deduped:
-        combined = _combined_phrase_regex(tuple(deduped))
+        combined = _combined_phrase_regex(deduped)
         for m in combined.finditer(text):
             _add_match(
                 m.start(),

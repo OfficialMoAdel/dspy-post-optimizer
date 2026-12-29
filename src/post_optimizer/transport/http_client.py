@@ -33,6 +33,15 @@ _PROXY_ENV_KEYS = (
     "https_proxy",
     "all_proxy",
 )
+_BLOCKED_HOSTNAMES = {
+    "localhost",
+    "localhost.localdomain",
+    "ip6-localhost",
+    "ip6-loopback",
+    "metadata.google.internal",
+    "metadata",
+}
+_LAST_WARNED_PROXY_SIG: Optional[Tuple[Tuple[str, str], ...]] = None
 
 
 def _allow_ingest_proxy() -> bool:
@@ -42,8 +51,17 @@ def _allow_ingest_proxy() -> bool:
     )
 
 
+def _active_proxy_env_sig() -> Tuple[Tuple[str, str], ...]:
+    pairs: List[Tuple[str, str]] = []
+    for key in _PROXY_ENV_KEYS:
+        val = (os.environ.get(key) or "").strip()
+        if val:
+            pairs.append((key, val))
+    return tuple(pairs)
+
+
 def _has_env_proxy() -> bool:
-    return any((os.environ.get(key) or "").strip() for key in _PROXY_ENV_KEYS)
+    return bool(_active_proxy_env_sig())
 
 
 def _resolve_env_ca_bundle() -> Optional[str]:
@@ -53,14 +71,26 @@ def _resolve_env_ca_bundle() -> Optional[str]:
             return val
     return None
 
-_BLOCKED_HOSTNAMES = {
-    "localhost",
-    "localhost.localdomain",
-    "ip6-localhost",
-    "ip6-loopback",
-    "metadata.google.internal",
-    "metadata",
-}
+
+def _log_proxy_bypass_warning(allow_proxy: bool) -> None:
+    """Emit the proxy SSRF-weakening warning once per active proxy env configuration."""
+    global _LAST_WARNED_PROXY_SIG
+    proxy_sig = _active_proxy_env_sig() if allow_proxy else ()
+    if not proxy_sig:
+        _LAST_WARNED_PROXY_SIG = None
+        return
+    if proxy_sig != _LAST_WARNED_PROXY_SIG:
+        _LAST_WARNED_PROXY_SIG = proxy_sig
+        logger.warning(
+            "%s is enabled with an environment proxy configured; outbound ingest "
+            "requests will route through the proxy and bypass IP-pinned DNS-rebinding defense.",
+            _INGEST_ALLOW_PROXY_ENV,
+        )
+    else:
+        logger.debug(
+            "%s active with environment proxy; routing outbound ingest request via proxy.",
+            _INGEST_ALLOW_PROXY_ENV,
+        )
 
 
 class HttpTransportError(RuntimeError):
@@ -336,12 +366,8 @@ def safe_http_get(
 
     allow_proxy = _allow_ingest_proxy()
     env_ca_bundle = None if allow_proxy else _resolve_env_ca_bundle()
-    if http_get is None and allow_proxy and _has_env_proxy():
-        logger.warning(
-            "%s is enabled with an environment proxy configured; outbound ingest "
-            "requests will route through the proxy and bypass IP-pinned DNS-rebinding defense.",
-            _INGEST_ALLOW_PROXY_ENV,
-        )
+    if http_get is None:
+        _log_proxy_bypass_warning(allow_proxy)
 
     resp: Any = None
     active_session: Optional[requests.Session] = None

@@ -4,7 +4,7 @@ Uses copy.deepcopy() for all defaults to prevent cross-session state leakage.
 """
 
 import copy
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import streamlit as st
 
@@ -42,6 +42,7 @@ from post_optimizer.models import (
 )
 from post_optimizer.ui.state.composer_state import ComposerStateController
 from post_optimizer.ui.state.run_state import RunStateController
+from post_optimizer.ui.state.types import SessionStateLike
 from post_optimizer.ui.state.workspace_state import WorkspaceStateController
 
 
@@ -182,16 +183,20 @@ class SessionStateManager:
                 st.session_state[key] = copy.deepcopy(default_value)
 
     @classmethod
-    def workspace(cls) -> WorkspaceStateController:
-        return WorkspaceStateController(st.session_state)
+    def workspace(
+        cls, state: Optional[SessionStateLike] = None
+    ) -> WorkspaceStateController:
+        return WorkspaceStateController(st.session_state if state is None else state)
 
     @classmethod
-    def run(cls) -> RunStateController:
-        return RunStateController(st.session_state)
+    def run(cls, state: Optional[SessionStateLike] = None) -> RunStateController:
+        return RunStateController(st.session_state if state is None else state)
 
     @classmethod
-    def composer(cls) -> ComposerStateController:
-        return ComposerStateController(st.session_state)
+    def composer(
+        cls, state: Optional[SessionStateLike] = None
+    ) -> ComposerStateController:
+        return ComposerStateController(st.session_state if state is None else state)
 
     @classmethod
     def apply_workspace_switch(

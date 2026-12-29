@@ -34,6 +34,23 @@ from post_optimizer.transport.mcp_stdio import StdioTransport
 SUPPORTED_PROTOCOL_VERSIONS = frozenset({MCP_PROTOCOL_VERSION})
 
 
+def _parse_optional_int(value: Any, name: str) -> Optional[int]:
+    """Parse an optional integer MCP tool argument, treating blank strings as None."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"Parameter '{name}' must be an integer, not a boolean.")
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return None
+        value = stripped
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Parameter '{name}' must be an integer.") from exc
+
+
 class PostOptimizerMCPServer:
     """Stateless JSON-RPC 2.0 MCP request dispatcher over Post Optimizer service layer."""
 
@@ -185,15 +202,18 @@ class PostOptimizerMCPServer:
         if not args.get("source") or not args.get("target"):
             raise ValueError("Missing required parameters 'source' and 'target'.")
         raw_variants = args.get("variants")
+        if raw_variants is not None and not isinstance(raw_variants, list):
+            raise ValueError("Parameter 'variants' must be a list of strings.")
         raw_kind = args.get("kind")
-        raw_priority = args.get("priority")
+        clean_kind = str(raw_kind).strip() if raw_kind is not None else ""
+        parsed_priority = _parse_optional_int(args.get("priority"), "priority")
         return add_glossary_entry_payload(
             workspace_id=str(args.get("workspace_id") or DEFAULT_WORKSPACE_ID),
             source=str(args["source"]),
             target=str(args["target"]),
-            variants=raw_variants if raw_variants is not None else None,
-            kind=str(raw_kind) if raw_kind is not None else None,
-            priority=int(raw_priority) if raw_priority is not None else None,
+            variants=raw_variants,
+            kind=clean_kind or None,
+            priority=parsed_priority,
         )
 
     @staticmethod

@@ -141,13 +141,17 @@ def merge_glossary_entries(
     """
     Merge Register Pack defaults with Workspace overrides.
     Workspace entries win when normalized `source` matches a pack entry.
-    If duplicate workspace entries share the same normalized `source`, the highest-priority
-    entry is kept rather than letting a trailing lower-priority legacy duplicate shadow it.
+    If duplicate entries share the same normalized `source` within either source
+    (pack or workspace), the highest-priority entry is kept rather than letting
+    a trailing lower-priority duplicate shadow it.
     """
     merged: Dict[str, GlossaryEntry] = {}
     for entry in pack_entries or []:
         key = normalize_phrase_key(entry.source)
-        if key:
+        if not key:
+            continue
+        prev = merged.get(key)
+        if prev is None or int(entry.priority) > int(prev.priority):
             merged[key] = entry
     ws_merged: Dict[str, GlossaryEntry] = {}
     for entry in workspace_entries or []:

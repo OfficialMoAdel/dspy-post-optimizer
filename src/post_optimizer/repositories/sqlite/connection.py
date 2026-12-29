@@ -2,11 +2,12 @@
 
 import json
 import logging
+import math
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from post_optimizer.constants import (
     DB_FILE,
@@ -45,18 +46,18 @@ _REQUIRED_INDEX_NAMES: Tuple[str, ...] = (
 )
 
 
-def safe_json_loads(raw: Optional[str], default: Any, label: str) -> Any:
+def safe_json_loads(raw: Any, default: Any, label: str) -> Any:
     """Parse a JSON cell defensively so one corrupt row never aborts reads or exports."""
     if raw is None or raw == "":
         return default
     try:
         return json.loads(raw)
-    except (json.JSONDecodeError, TypeError) as exc:
+    except (ValueError, TypeError) as exc:
         logger.warning("Skipping malformed JSON in %s: %s", label, exc)
         return default
 
 
-def safe_json_dict(raw: Optional[str], label: str) -> Dict[str, Any]:
+def safe_json_dict(raw: Any, label: str) -> Dict[str, Any]:
     """Parse a JSON object cell defensively, returning `{}` on invalid or non-dict values."""
     parsed = safe_json_loads(raw, {}, label)
     if not isinstance(parsed, dict):
@@ -65,6 +66,43 @@ def safe_json_dict(raw: Optional[str], label: str) -> Dict[str, Any]:
         )
         return {}
     return parsed
+
+
+def safe_str_list(value: Any, label: str) -> List[str]:
+    """Coerce a parsed JSON array of scalar values into `List[str]`, warning on corrupt data."""
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)):
+        logger.warning(
+            "Expected JSON array in %s, got %s", label, type(value).__name__
+        )
+        return []
+    items: List[str] = []
+    dropped = 0
+    for elem in value:
+        if elem is None:
+            continue
+        if isinstance(elem, str):
+            items.append(elem)
+        elif (
+            isinstance(elem, (int, float))
+            and not isinstance(elem, bool)
+            and math.isfinite(elem)
+        ):
+            items.append(str(elem))
+        else:
+            dropped += 1
+    if dropped:
+        logger.warning(
+            "Skipped %d non-scalar or non-finite element(s) in %s", dropped, label
+        )
+    return items
+
+
+def safe_json_str_list(raw: Any, label: str) -> List[str]:
+    """Parse a JSON array cell defensively into `List[str]`, warning on invalid types/elements."""
+    parsed = safe_json_loads(raw, [], label)
+    return safe_str_list(parsed, label)
 
 
 def db_file_sig(path_str: str) -> Optional[Tuple[int, int, int]]:
@@ -88,7 +126,8 @@ def now_str() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-_SCHEMA_SQL = """
+_SCHEMA_SQL = (
+    """
 CREATE TABLE IF NOT EXISTS schema_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -179,14 +218,17 @@ CREATE TABLE IF NOT EXISTS input_history (
     content TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
-
+"""
+    + "\n".join(f"DROP INDEX IF EXISTS {idx};" for idx in _LEGACY_INDEX_NAMES)
+    + """
 CREATE INDEX IF NOT EXISTS idx_fact_vault_ws ON fact_vault(workspace_id, id);
 CREATE INDEX IF NOT EXISTS idx_glossary_ws ON glossary_entries(workspace_id, priority DESC, source);
 CREATE INDEX IF NOT EXISTS idx_runs_ws_id ON runs(workspace_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_cascade_run ON cascade_outputs(run_id, id);
 CREATE INDEX IF NOT EXISTS idx_voice_ws_plat ON voice_profiles(workspace_id, platform_id);
 CREATE INDEX IF NOT EXISTS idx_input_history_ws ON input_history(workspace_id, id);
-""" + "\n".join(f"DROP INDEX IF EXISTS {idx};" for idx in _LEGACY_INDEX_NAMES) + "\n"
+"""
+)
 
 
 class SqliteConnectionManager:
@@ -217,7 +259,8 @@ class SqliteConnectionManager:
                 conn.execute("PRAGMA journal_mode = WAL")
             return conn
         except Exception:
-            conn.close()
+            with suppress(Exception):
+                conn.close()
             raise
 
     def connect(self, *, set_wal: bool = False) -> sqlite3.Connection:

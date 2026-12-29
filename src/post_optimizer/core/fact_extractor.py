@@ -181,6 +181,16 @@ class FactExtractorModule(dspy.Module):
         return brief, parsed
 
 
+def _fresh_usage(mod: Any, pre_usage: Any) -> Optional[TokenUsage]:
+    """Return `mod.last_usage` only when its object identity changed during the call.
+
+    Identity comparison ensures stale usage from an earlier call on a reused or stub
+    extractor is not double-counted; in-place mutation of `last_usage` is treated as stale.
+    """
+    post_usage = getattr(mod, "last_usage", None)
+    return post_usage if post_usage is not pre_usage else None
+
+
 def enrich_ingest_with_lm(
     result: IngestResult,
     lm: dspy.LM,
@@ -201,11 +211,10 @@ def enrich_ingest_with_lm(
         with ctx:
             brief, llm_facts = mod(title=result.title, source_text=result.raw_text)
     except Exception as exc:
-        post_usage = getattr(mod, "last_usage", None)
         failed_usage = collect_lm_history_usage(
             snap,
             lm,
-            fallback_usage=post_usage if post_usage is not pre_usage else None,
+            fallback_usage=_fresh_usage(mod, pre_usage),
             pricing_map=pricing_map,
         )
         return result.model_copy(
@@ -217,11 +226,10 @@ def enrich_ingest_with_lm(
                 "usage": result.usage + failed_usage,
             }
         )
-    post_usage = getattr(mod, "last_usage", None)
     usage = collect_lm_history_usage(
         snap,
         lm,
-        fallback_usage=post_usage if post_usage is not pre_usage else None,
+        fallback_usage=_fresh_usage(mod, pre_usage),
         pricing_map=pricing_map,
     )
     return result.model_copy(

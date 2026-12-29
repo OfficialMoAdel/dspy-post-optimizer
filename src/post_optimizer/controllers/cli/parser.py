@@ -49,6 +49,20 @@ def _bounded_parts(value: str) -> int:
     return parsed
 
 
+def _bounded_priority(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"Invalid integer for --priority: {value!r}"
+        ) from exc
+    if parsed < 1 or parsed > 100:
+        raise argparse.ArgumentTypeError(
+            f"--priority must be between 1 and 100 (got {parsed})."
+        )
+    return parsed
+
+
 def _make_csv_validator(
     allowed: Collection[str], label: str
 ) -> Callable[[str], str]:
@@ -173,8 +187,9 @@ def build_parser(
     )
     gl_add.add_argument(
         "--priority",
-        type=int,
+        type=_bounded_priority,
         default=None,
+        metavar="1-100",
         help="Priority 1-100 (defaults to existing priority on update, or 75 on insert)",
     )
     gl_add.add_argument("--json", action="store_true")

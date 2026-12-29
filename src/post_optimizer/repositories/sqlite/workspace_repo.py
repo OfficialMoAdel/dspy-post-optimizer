@@ -7,7 +7,10 @@ from typing import Any, Callable, ContextManager, List, Optional
 from post_optimizer.constants import DEFAULT_ACTIVE_PLATFORMS, DEFAULT_WORKSPACE_ID
 from post_optimizer.models import Workspace
 from post_optimizer.repositories.errors import StorageError
-from post_optimizer.repositories.sqlite.connection import now_str
+from post_optimizer.repositories.sqlite.connection import (
+    now_str,
+    safe_json_str_list,
+)
 
 
 class SqliteWorkspaceRepository:
@@ -24,7 +27,10 @@ class SqliteWorkspaceRepository:
             Workspace(
                 id=row["id"],
                 name=row["name"],
-                active_platforms=json.loads(row["active_platforms_json"] or "[]"),
+                active_platforms=safe_json_str_list(
+                    row["active_platforms_json"],
+                    f"workspaces[{row['id']}].active_platforms_json",
+                ),
                 default_persona=row["default_persona"],
                 default_dialect=row["default_dialect"],
                 default_register_pack=str(row["default_register_pack"] or ""),
@@ -45,7 +51,10 @@ class SqliteWorkspaceRepository:
         return Workspace(
             id=row["id"],
             name=row["name"],
-            active_platforms=json.loads(row["active_platforms_json"] or "[]"),
+            active_platforms=safe_json_str_list(
+                row["active_platforms_json"],
+                f"workspaces[{row['id']}].active_platforms_json",
+            ),
             default_persona=row["default_persona"],
             default_dialect=row["default_dialect"],
             default_register_pack=str(row["default_register_pack"] or ""),

@@ -6,7 +6,7 @@ from typing import Any, Callable, ContextManager, List, Optional
 
 from post_optimizer.constants import DEFAULT_WORKSPACE_ID
 from post_optimizer.models import VoiceProfileRecord
-from post_optimizer.repositories.sqlite.connection import now_str
+from post_optimizer.repositories.sqlite.connection import now_str, safe_json_dict
 
 
 class SqliteVoiceProfileRepository:
@@ -85,7 +85,10 @@ class SqliteVoiceProfileRepository:
                 dialect=row["dialect"],
                 strategy=row["strategy"],
                 artifact_path=row["artifact_path"],
-                val_metrics=json.loads(row["val_metrics_json"] or "{}"),
+                val_metrics=safe_json_dict(
+                    row["val_metrics_json"],
+                    f"voice_profiles[{row['id']}].val_metrics_json",
+                ),
                 trained_on_count=int(row["trained_on_count"] or 0),
                 updated_at=row["updated_at"],
             )

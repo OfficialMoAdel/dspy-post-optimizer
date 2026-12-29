@@ -3,6 +3,7 @@ Workspace, Fact Vault, Preferred Glossary, Platform Rubrics, and Settings servic
 (zero Streamlit, zero direct SQLite).
 """
 
+import logging
 from typing import Any, Dict, List, Optional, Sequence, Set
 
 from post_optimizer.config.container import AppContainer, build_default_container
@@ -38,6 +39,8 @@ from post_optimizer.platforms import (
     get_platform_profile,
 )
 from post_optimizer.shared.text import slugify_workspace_id
+
+logger = logging.getLogger(__name__)
 
 
 def resolve_container(container: Optional[AppContainer] = None) -> AppContainer:
@@ -359,16 +362,39 @@ def add_glossary_entry(
         for item in c.knowledge.list_glossary(ws.id)
         if normalize_phrase_key(item.source) == norm_source
     ]
-    existing = matches[0] if matches else None
+    ranked_matches = sorted(
+        matches,
+        key=lambda item: (
+            -int(item.priority),
+            item.id if item.id is not None else float("inf"),
+        ),
+    )
+    existing = ranked_matches[0] if ranked_matches else None
     if existing is not None:
         if variants is None:
-            clean_variants = list(existing.variants)
+            merged_variants: List[str] = []
+            seen_variants: Set[str] = set()
+            for item in ranked_matches:
+                for raw_v in item.variants:
+                    v = str(raw_v).strip()
+                    if v and v.lower() not in seen_variants:
+                        seen_variants.add(v.lower())
+                        merged_variants.append(v)
+            clean_variants = merged_variants
         resolved_kind = kind if kind is not None else existing.kind
         resolved_priority = priority if priority is not None else existing.priority
     else:
         resolved_kind = kind if kind is not None else "prefer_arabic"
         resolved_priority = priority if priority is not None else 75
-    clean_kind = resolved_kind if resolved_kind in GLOSSARY_KINDS else "prefer_arabic"
+    normalized_kind = str(resolved_kind or "").strip()
+    fallback_kind = (
+        existing.kind
+        if existing is not None and existing.kind in GLOSSARY_KINDS
+        else "prefer_arabic"
+    )
+    clean_kind = (
+        normalized_kind if normalized_kind in GLOSSARY_KINDS else fallback_kind
+    )
     saved = c.knowledge.upsert_glossary_entry(
         GlossaryEntry(
             id=existing.id if existing is not None else None,
@@ -380,9 +406,21 @@ def add_glossary_entry(
             priority=max(1, min(100, int(resolved_priority))),
         )
     )
-    for dup in matches[1:]:
+    deleted_dup_ids: List[int] = []
+    for dup in ranked_matches:
         if dup.id is not None and dup.id != saved.id:
-            c.knowledge.delete_glossary_entry(dup.id)
+            if c.knowledge.delete_glossary_entry(dup.id):
+                deleted_dup_ids.append(dup.id)
+    if deleted_dup_ids:
+        logger.info(
+            "Collapsed %d legacy duplicate glossary entry/entries for '%s' in workspace '%s' "
+            "(kept id=%s, deleted ids=%s)",
+            len(deleted_dup_ids),
+            clean_source,
+            ws.id,
+            saved.id,
+            deleted_dup_ids,
+        )
     return saved
 
 

@@ -2,6 +2,7 @@
 
 import json
 import logging
+import math
 import sqlite3
 from typing import Any, Callable, ContextManager, Dict
 
@@ -14,6 +15,17 @@ from post_optimizer.repositories.sqlite.run_repo import SqliteRunRepository, dec
 
 logger = logging.getLogger(__name__)
 _safe_json_loads = safe_json_loads
+
+
+def _sanitize_json_value(value: Any) -> Any:
+    """Replace non-finite floats recursively so exported JSON is always strict RFC 8259."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {k: _sanitize_json_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_json_value(v) for v in value]
+    return value
 
 
 class SqliteExportRepository:
@@ -127,7 +139,7 @@ class SqliteExportRepository:
             for r in settings_rows:
                 try:
                     settings[r["key"]] = json.loads(r["value_json"])
-                except (json.JSONDecodeError, TypeError) as exc:
+                except (ValueError, TypeError) as exc:
                     logger.warning(
                         "Skipping malformed JSON in app_settings[%s] during export: %s",
                         r["key"],
@@ -159,4 +171,9 @@ class SqliteExportRepository:
         }
 
     def export_all_to_json(self) -> str:
-        return json.dumps(self.export_all_to_dict(), indent=2, ensure_ascii=False)
+        return json.dumps(
+            _sanitize_json_value(self.export_all_to_dict()),
+            indent=2,
+            ensure_ascii=False,
+            allow_nan=False,
+        )

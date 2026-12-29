@@ -2,6 +2,7 @@
 
 import json
 import logging
+import math
 import sqlite3
 from typing import Any, Callable, ContextManager, List, Optional, Sequence, Union
 
@@ -21,6 +22,7 @@ from post_optimizer.repositories.sqlite.connection import (
     _UNSET,
     now_str,
     safe_json_dict,
+    safe_str_list,
 )
 
 logger = logging.getLogger(__name__)
@@ -29,32 +31,38 @@ logger = logging.getLogger(__name__)
 def _safe_float(value: Any, default: float, label: str) -> float:
     if value is None:
         return default
+    if isinstance(value, bool):
+        logger.warning("Skipping boolean float value in %s: %r", label, value)
+        return default
     try:
-        return float(value)
+        result = float(value)
     except (TypeError, ValueError) as exc:
         logger.warning("Skipping non-numeric float in %s: %s", label, exc)
         return default
+    if not math.isfinite(result):
+        logger.warning("Skipping non-finite float in %s: %s", label, result)
+        return default
+    return result
 
 
 def _safe_int(value: Any, default: int, label: str) -> int:
-    if value is None or isinstance(value, bool):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        logger.warning("Skipping boolean integer value in %s: %r", label, value)
+        return default
+    if isinstance(value, float) and not math.isfinite(value):
+        logger.warning("Skipping non-finite integer value in %s: %s", label, value)
         return default
     try:
         return int(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         logger.warning("Skipping non-integer value in %s: %s", label, exc)
         return default
 
 
 def _safe_str_list(value: Any, label: str) -> List[str]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return [str(item) for item in value if item is not None]
-    logger.warning(
-        "Expected JSON array in %s, got %s", label, type(value).__name__
-    )
-    return []
+    return safe_str_list(value, label)
 
 
 def encode_output(value: Optional[Union[str, List[str]]]) -> Optional[str]:

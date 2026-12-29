@@ -43,6 +43,22 @@ class _GlossaryPrefill(TypedDict, total=False):
     priority: int
 
 
+def _rank_glossary_matches(
+    entries: List[GlossaryEntry], norm_source: str
+) -> List[GlossaryEntry]:
+    """Return glossary rows matching `norm_source`, ordered highest-priority first."""
+    matches = [
+        item for item in entries if normalize_phrase_key(item.source) == norm_source
+    ]
+    matches.sort(
+        key=lambda item: (
+            -int(item.priority),
+            item.id if item.id is not None else float("inf"),
+        )
+    )
+    return matches
+
+
 def render_fact_vault_tab(
     workspace: Workspace,
     facts: List[FactVaultEntry],
@@ -263,6 +279,24 @@ def render_fact_vault_tab(
                 key=f"gl_priority_{workspace.id}",
             )
         )
+        if editing_match is None and g_source.strip():
+            live_matches = _rank_glossary_matches(
+                ws_glossary, normalize_phrase_key(g_source.strip())
+            )
+            if live_matches:
+                top_match = live_matches[0]
+                dup_note = (
+                    f" (+{len(live_matches) - 1} duplicate row(s) will be collapsed)"
+                    if len(live_matches) > 1
+                    else ""
+                )
+                st.info(
+                    f"Matches existing rule '{top_match.source}' "
+                    f"({top_match.kind}, priority {top_match.priority}){dup_note}. "
+                    "Saving will update it with the fields above; click ✏️ in the list "
+                    "to prefill its current rule type and priority."
+                )
+
         if editing_match is not None:
             btn_save_col, btn_cancel_col = st.columns([2, 1])
             with btn_save_col:
@@ -291,21 +325,19 @@ def render_fact_vault_tab(
             clean_tgt = g_target.strip()
             if clean_src and clean_tgt:
                 norm_src = normalize_phrase_key(clean_src)
-                norm_match = next(
+                norm_matches = _rank_glossary_matches(ws_glossary, norm_src)
+                norm_match = norm_matches[0] if norm_matches else None
+                conflict_match = next(
                     (
                         item
-                        for item in ws_glossary
-                        if normalize_phrase_key(item.source) == norm_src
+                        for item in norm_matches
+                        if editing_match is not None and item.id != editing_match.id
                     ),
                     None,
                 )
-                if (
-                    editing_match is not None
-                    and norm_match is not None
-                    and norm_match.id != editing_match.id
-                ):
+                if editing_match is not None and conflict_match is not None:
                     st.warning(
-                        f"A glossary rule for '{norm_match.source}' already exists. "
+                        f"A glossary rule for '{conflict_match.source}' already exists. "
                         "Delete or edit that rule directly, or click Cancel Edit first."
                     )
                 else:
@@ -318,18 +350,30 @@ def render_fact_vault_tab(
                         and editing_match is None
                         and not g_variants_raw.strip()
                     ):
-                        parsed_variants = list(existing_gl.variants)
-                    upsert_glossary_entry(
+                        merged_vars: List[str] = []
+                        seen_vars: set[str] = set()
+                        for m_item in norm_matches:
+                            for raw_v in m_item.variants:
+                                v = str(raw_v).strip()
+                                if v and v.lower() not in seen_vars:
+                                    seen_vars.add(v.lower())
+                                    merged_vars.append(v)
+                        parsed_variants = merged_vars
+                    saved_gl = upsert_glossary_entry(
                         GlossaryEntry(
                             id=existing_gl.id if existing_gl is not None else None,
                             workspace_id=workspace.id,
                             source=clean_src,
                             target=clean_tgt,
                             variants=parsed_variants,
-                            kind=g_kind,  # type: ignore[arg-type]
+                            kind=g_kind,
                             priority=g_priority,
                         )
                     )
+                    if editing_match is None and len(norm_matches) > 1:
+                        for dup in norm_matches:
+                            if dup.id is not None and dup.id != saved_gl.id:
+                                delete_glossary_entry(dup.id)
                     st.session_state.glossary_entries = list_glossary(workspace.id)
                     st.session_state[f"_clear_gl_form_{workspace.id}"] = True
                     st.rerun()

@@ -96,6 +96,25 @@ class OptimizationManager:
                 st.session_state.current_run_id = persisted[0].id
         return record_inserted
 
+    @staticmethod
+    def _record_empty_outcome(
+        outcome: OptimizationOutcome,
+        *,
+        early_stop_message: str,
+        empty_error_message: str,
+    ) -> None:
+        """Propagate token usage, errors, and stop/empty messages when no draft was produced."""
+        if outcome.usage.total_tokens > 0 or outcome.usage.calls > 0:
+            st.session_state.run_token_usage = outcome.usage
+        if outcome.last_error:
+            st.session_state.last_error = outcome.last_error
+        if outcome.early_stopped:
+            st.session_state.completion_message = early_stop_message
+        else:
+            st.session_state.completion_message = ""
+            if not outcome.last_error:
+                st.session_state.last_error = empty_error_message
+
     def _finalize_single_shot(
         self,
         outcome: OptimizationOutcome,
@@ -108,18 +127,13 @@ class OptimizationManager:
     ) -> None:
         has_content = _has_text_content(outcome.best_content)
         if not has_content:
-            if outcome.usage.total_tokens > 0 or outcome.usage.calls > 0:
-                st.session_state.run_token_usage = outcome.usage
-            if outcome.last_error:
-                st.session_state.last_error = outcome.last_error
-            if outcome.early_stopped:
-                st.session_state.completion_message = stopped_by_user_message(platform)
-            else:
-                st.session_state.completion_message = ""
-                if not outcome.last_error:
-                    st.session_state.last_error = (
-                        f"Optimization produced empty output for {platform.short_label}."
-                    )
+            self._record_empty_outcome(
+                outcome,
+                early_stop_message=stopped_by_user_message(platform),
+                empty_error_message=(
+                    f"Optimization produced empty output for {platform.short_label}."
+                ),
+            )
             return
 
         progress_placeholder.progress(1.0)
@@ -324,18 +338,15 @@ class OptimizationManager:
                     run_timestamp=run_timestamp,
                 )
                 return
-            if outcome.usage.total_tokens > 0 or outcome.usage.calls > 0:
-                st.session_state.run_token_usage = outcome.usage
-            if outcome.last_error:
-                st.session_state.last_error = outcome.last_error
-            if outcome.early_stopped:
-                st.session_state.completion_message = (
+            self._record_empty_outcome(
+                outcome,
+                early_stop_message=(
                     f"⏹ **{platform.short_label} Optimization stopped before first step.**"
-                )
-            elif not outcome.last_error:
-                st.session_state.last_error = (
+                ),
+                empty_error_message=(
                     f"Optimization produced no steps for {platform.short_label}."
-                )
+                ),
+            )
             return
 
         final_usage: TokenUsage = (

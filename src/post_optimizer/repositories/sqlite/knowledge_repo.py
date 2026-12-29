@@ -7,14 +7,12 @@ from typing import Callable, ContextManager, List
 from post_optimizer.constants import DEFAULT_WORKSPACE_ID
 from post_optimizer.models import FactVaultEntry, GlossaryEntry
 from post_optimizer.repositories.errors import StorageError
-from post_optimizer.repositories.sqlite.connection import now_str, safe_json_loads
+from post_optimizer.repositories.sqlite.connection import (
+    now_str,
+    safe_json_str_list,
+)
 
-
-def _safe_json_str_list(raw: str | None, label: str) -> List[str]:
-    parsed = safe_json_loads(raw, [], label)
-    if not isinstance(parsed, list):
-        return []
-    return [str(x) for x in parsed if x is not None]
+_safe_json_str_list = safe_json_str_list
 
 
 class SqliteKnowledgeRepository:
