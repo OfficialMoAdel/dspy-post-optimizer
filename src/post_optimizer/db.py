@@ -7,7 +7,7 @@ test-spy hooks (`_connect`, `init_schema`, `_INITIALIZED_DB_SIGS`, `reset_initia
 
 import sqlite3
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Union
 
 from post_optimizer.constants import DB_FILE, DEFAULT_WORKSPACE_ID
 from post_optimizer.lm_factory import get_available_adapters
@@ -22,6 +22,7 @@ from post_optimizer.models import (
     Workspace,
 )
 from post_optimizer.repositories.errors import StorageError  # noqa: F401
+from post_optimizer.repositories.protocols import UnsetType
 from post_optimizer.repositories.sqlite.connection import (
     _UNSET,
     INITIALIZED_DB_SIGS,
@@ -222,8 +223,8 @@ class Database:
     def update_run_feedback(
         self,
         run_id: int,
-        human_final_output: Any = _UNSET,
-        outcome_tag: Any = _UNSET,
+        human_final_output: Union[str, List[str], None, UnsetType] = _UNSET,
+        outcome_tag: Union[str, None, UnsetType] = _UNSET,
         *,
         clear_outcome_tag: bool = False,
     ) -> bool:

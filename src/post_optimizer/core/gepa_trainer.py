@@ -291,12 +291,15 @@ def delete_compiled_profile(
 ) -> bool:
     """
     Compatibility wrapper (Expand phase): deletes compiled profile artifacts from disk via
-    `repositories.voice_artifact_store` and, when `sync_db=True`, cleans matching SQLite rows.
+    `repositories.voice_artifact_store` (honoring optional `base_dir`, defaulting to
+    `COMPILED_PROFILES_DIR` when `None`) and, when `sync_db=True`, cleans matching SQLite rows.
     """
     prof = get_platform_profile(platform_id)
     ws = _validate_workspace_id_for_path(workspace_id)
     removed = delete_profile_files(
-        prof.id, workspace_id=ws, base_dir=base_dir or COMPILED_PROFILES_DIR
+        prof.id,
+        workspace_id=ws,
+        base_dir=base_dir if base_dir is not None else COMPILED_PROFILES_DIR,
     )
 
     if sync_db:

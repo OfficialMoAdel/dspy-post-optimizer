@@ -142,13 +142,19 @@ def format_register_pack_context(
     pack: RegisterPack,
     platform_id: str,
     warmth_override: Optional[str] = None,
+    *,
+    dialect_override: Optional[str] = None,
+    suppress_warmth: bool = False,
 ) -> str:
     """Format active Register Pack directives, platform tone shift, and code-switching policy for prompt injection."""
-    effective_warmth = (warmth_override or "").strip() or pack.warmth_level
-    prompt_warmth = prompt_warmth_label(effective_warmth, pack.dialect)
-    lines: List[str] = [
-        f"Active Register Pack: {pack.name} (id={pack.id}, warmth={prompt_warmth})."
-    ]
+    if suppress_warmth:
+        header = f"Active Register Pack: {pack.name} (id={pack.id})."
+    else:
+        effective_warmth = (warmth_override or "").strip() or pack.warmth_level
+        label_dialect = (dialect_override or "").strip() or pack.dialect
+        prompt_warmth = prompt_warmth_label(effective_warmth, label_dialect)
+        header = f"Active Register Pack: {pack.name} (id={pack.id}, warmth={prompt_warmth})."
+    lines: List[str] = [header]
     shift = get_platform_register_shift(pack, platform_id)
     if shift:
         lines.append(f"Platform Register Shift: {shift}")

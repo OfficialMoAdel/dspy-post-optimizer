@@ -18,13 +18,53 @@ from post_optimizer.constants import (
     DEFAULT_WORKSPACE_NAME,
 )
 from post_optimizer.repositories.errors import StorageError
-from post_optimizer.repositories.protocols import UNSET
+from post_optimizer.repositories.protocols import UNSET, UnsetType
 
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = "3"
-_UNSET: Any = UNSET
+_UNSET: UnsetType = UNSET
 INITIALIZED_DB_SIGS: Dict[str, Tuple[int, int, int]] = {}
+
+_LEGACY_INDEX_NAMES: Tuple[str, ...] = (
+    "idx_runs_workspace_created",
+    "idx_fact_vault_workspace",
+    "idx_glossary_workspace",
+    "idx_cascade_outputs_run",
+    "idx_voice_profiles_lookup",
+    "idx_input_history_workspace",
+)
+
+_REQUIRED_INDEX_NAMES: Tuple[str, ...] = (
+    "idx_fact_vault_ws",
+    "idx_glossary_ws",
+    "idx_runs_ws_id",
+    "idx_cascade_run",
+    "idx_voice_ws_plat",
+    "idx_input_history_ws",
+)
+
+
+def safe_json_loads(raw: Optional[str], default: Any, label: str) -> Any:
+    """Parse a JSON cell defensively so one corrupt row never aborts reads or exports."""
+    if raw is None or raw == "":
+        return default
+    try:
+        return json.loads(raw)
+    except (json.JSONDecodeError, TypeError) as exc:
+        logger.warning("Skipping malformed JSON in %s: %s", label, exc)
+        return default
+
+
+def safe_json_dict(raw: Optional[str], label: str) -> Dict[str, Any]:
+    """Parse a JSON object cell defensively, returning `{}` on invalid or non-dict values."""
+    parsed = safe_json_loads(raw, {}, label)
+    if not isinstance(parsed, dict):
+        logger.warning(
+            "Expected JSON object in %s, got %s", label, type(parsed).__name__
+        )
+        return {}
+    return parsed
 
 
 def db_file_sig(path_str: str) -> Optional[Tuple[int, int, int]]:
@@ -140,20 +180,13 @@ CREATE TABLE IF NOT EXISTS input_history (
     created_at TEXT NOT NULL
 );
 
-DROP INDEX IF EXISTS idx_runs_workspace_created;
-DROP INDEX IF EXISTS idx_fact_vault_workspace;
-DROP INDEX IF EXISTS idx_glossary_workspace;
-DROP INDEX IF EXISTS idx_cascade_outputs_run;
-DROP INDEX IF EXISTS idx_voice_profiles_lookup;
-DROP INDEX IF EXISTS idx_input_history_workspace;
-
 CREATE INDEX IF NOT EXISTS idx_fact_vault_ws ON fact_vault(workspace_id, id);
 CREATE INDEX IF NOT EXISTS idx_glossary_ws ON glossary_entries(workspace_id, priority DESC, source);
 CREATE INDEX IF NOT EXISTS idx_runs_ws_id ON runs(workspace_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_cascade_run ON cascade_outputs(run_id, id);
 CREATE INDEX IF NOT EXISTS idx_voice_ws_plat ON voice_profiles(workspace_id, platform_id);
 CREATE INDEX IF NOT EXISTS idx_input_history_ws ON input_history(workspace_id, id);
-"""
+""" + "\n".join(f"DROP INDEX IF EXISTS {idx};" for idx in _LEGACY_INDEX_NAMES) + "\n"
 
 
 class SqliteConnectionManager:
@@ -176,12 +209,16 @@ class SqliteConnectionManager:
 
     def default_connect(self, *, set_wal: bool = False) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA synchronous = NORMAL")
-        if set_wal:
-            conn.execute("PRAGMA journal_mode = WAL")
-        return conn
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            if set_wal:
+                conn.execute("PRAGMA journal_mode = WAL")
+            return conn
+        except Exception:
+            conn.close()
+            raise
 
     def connect(self, *, set_wal: bool = False) -> sqlite3.Connection:
         if self._connect_hook is not None:
@@ -204,27 +241,31 @@ class SqliteConnectionManager:
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
-        conn = self.connect(set_wal=False)
+        conn: Optional[sqlite3.Connection] = None
         try:
+            conn = self.connect(set_wal=False)
             yield conn
             conn.commit()
         except Exception as exc:
-            try:
-                conn.rollback()
-            except Exception as rb_exc:
-                logger.warning("SQLite rollback failed: %s", rb_exc)
+            if conn is not None:
+                try:
+                    conn.rollback()
+                except Exception as rb_exc:
+                    logger.warning("SQLite rollback failed: %s", rb_exc)
             if not isinstance(exc, sqlite3.Error):
                 raise
             raise StorageError(
                 f"SQLite transaction failed ({self.db_path}): {exc}"
             ) from exc
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
 
     def init_schema(self) -> None:
-        # Fast read-only probe so WAL checkpoint ctime_ns bumps never take write locks on steady-state DBs
-        probe_conn = self.connect(set_wal=False)
+        # Read-only probe: avoid write locks when WAL checkpoints bump ctime_ns
+        probe_conn: Optional[sqlite3.Connection] = None
         try:
+            probe_conn = self.connect(set_wal=False)
             ver_row = probe_conn.execute(
                 "SELECT value FROM schema_meta WHERE key = 'schema_version'"
             ).fetchone()
@@ -232,39 +273,41 @@ class SqliteConnectionManager:
                 "SELECT 1 FROM workspaces WHERE id = ?", (DEFAULT_WORKSPACE_ID,)
             ).fetchone()
             mode_row = probe_conn.execute("PRAGMA journal_mode").fetchone()
-            legacy_idx = probe_conn.execute(
-                """
-                SELECT 1 FROM sqlite_master
-                WHERE type = 'index' AND name IN (
-                    'idx_runs_workspace_created',
-                    'idx_fact_vault_workspace',
-                    'idx_glossary_workspace',
-                    'idx_cascade_outputs_run',
-                    'idx_voice_profiles_lookup',
-                    'idx_input_history_workspace'
-                )
-                LIMIT 1
-                """
-            ).fetchone()
+            all_checked_indexes = _LEGACY_INDEX_NAMES + _REQUIRED_INDEX_NAMES
+            placeholders = ", ".join("?" for _ in all_checked_indexes)
+            existing_indexes = {
+                str(r["name"])
+                for r in probe_conn.execute(
+                    f"SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ({placeholders})",
+                    all_checked_indexes,
+                ).fetchall()
+            }
+            has_legacy_idx = any(idx in existing_indexes for idx in _LEGACY_INDEX_NAMES)
+            has_all_required_idx = all(
+                idx in existing_indexes for idx in _REQUIRED_INDEX_NAMES
+            )
             if (
                 ver_row is not None
                 and str(ver_row["value"]) == SCHEMA_VERSION
                 and ws_row is not None
                 and mode_row is not None
                 and str(mode_row[0]).lower() == "wal"
-                and legacy_idx is None
+                and not has_legacy_idx
+                and has_all_required_idx
             ):
                 sig = db_file_sig(self.db_path)
                 if sig is not None:
                     INITIALIZED_DB_SIGS[str(Path(self.db_path).resolve())] = sig
                 return
-        except sqlite3.OperationalError:
+        except sqlite3.Error:
             pass
         finally:
-            probe_conn.close()
+            if probe_conn is not None:
+                probe_conn.close()
 
-        conn = self.connect(set_wal=True)
+        conn: Optional[sqlite3.Connection] = None
         try:
+            conn = self.connect(set_wal=True)
             conn.executescript(_SCHEMA_SQL)
             cols = {
                 row["name"]
@@ -284,17 +327,19 @@ class SqliteConnectionManager:
             self.ensure_default_workspace_conn(conn)
             conn.commit()
         except Exception as exc:
-            try:
-                conn.rollback()
-            except Exception as rb_exc:
-                logger.warning("SQLite schema init rollback failed: %s", rb_exc)
+            if conn is not None:
+                try:
+                    conn.rollback()
+                except Exception as rb_exc:
+                    logger.warning("SQLite schema init rollback failed: %s", rb_exc)
             if isinstance(exc, StorageError):
                 raise
             raise StorageError(
                 f"SQLite schema initialization failed ({self.db_path}): {exc}"
             ) from exc
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
         sig = db_file_sig(self.db_path)
         if sig is not None:
             INITIALIZED_DB_SIGS[str(Path(self.db_path).resolve())] = sig

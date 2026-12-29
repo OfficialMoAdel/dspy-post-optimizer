@@ -184,13 +184,16 @@ class PostOptimizerMCPServer:
     def _tool_add_glossary_entry(args: Dict[str, Any]) -> Any:
         if not args.get("source") or not args.get("target"):
             raise ValueError("Missing required parameters 'source' and 'target'.")
+        raw_variants = args.get("variants")
+        raw_kind = args.get("kind")
+        raw_priority = args.get("priority")
         return add_glossary_entry_payload(
             workspace_id=str(args.get("workspace_id") or DEFAULT_WORKSPACE_ID),
             source=str(args["source"]),
             target=str(args["target"]),
-            variants=args.get("variants") or [],
-            kind=str(args.get("kind") or "prefer_arabic"),
-            priority=int(args.get("priority") or 75),
+            variants=raw_variants if raw_variants is not None else None,
+            kind=str(raw_kind) if raw_kind is not None else None,
+            priority=int(raw_priority) if raw_priority is not None else None,
         )
 
     @staticmethod

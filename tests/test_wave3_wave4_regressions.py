@@ -25,7 +25,7 @@ from post_optimizer.platforms import (
     get_persona_preset,
 )
 from post_optimizer.repositories.errors import StorageError
-from post_optimizer.repositories.protocols import UNSET, _UnsetType
+from post_optimizer.repositories.protocols import UNSET, UnsetType
 from post_optimizer.repositories.sqlite.connection import (
     SqliteConnectionManager,
     reset_initialized_db_cache,
@@ -247,8 +247,10 @@ def test_w4_mcp_and_cli_voice_strategies_and_parser_validation(
 def test_w4_paths_expanduser_typed_unset_and_diagnostics_helpers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # 1. UNSET is typed via dedicated _UnsetType sentinel
-    assert isinstance(UNSET, _UnsetType)
+    # 1. UNSET is typed via dedicated public UnsetType singleton sentinel
+    assert isinstance(UNSET, UnsetType)
+    assert UnsetType() is UNSET
+    assert repr(UNSET) == "UNSET"
 
     # 2. ENV_FILE / DATA_DIR call .expanduser()
     env = dict(os.environ)

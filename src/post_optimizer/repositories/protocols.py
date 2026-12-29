@@ -1,6 +1,6 @@
 """Persistence layer protocols and error contracts (zero I/O, zero Streamlit)."""
 
-from typing import Any, Callable, Collection, Dict, List, Optional, Protocol, Sequence
+from typing import Any, Callable, Collection, Dict, List, Optional, Protocol, Sequence, Union
 
 from post_optimizer.models import (
     CascadeDraft,
@@ -15,11 +15,22 @@ from post_optimizer.models import (
 
 
 # Public sentinel distinguishing omitted optional update arguments from explicit `None`
-class _UnsetType:
-    pass
+class UnsetType:
+    """Singleton sentinel type distinguishing omitted optional update args from explicit `None`."""
+
+    __slots__ = ()
+    _instance: Optional["UnsetType"] = None
+
+    def __new__(cls) -> "UnsetType":
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    def __repr__(self) -> str:
+        return "UNSET"
 
 
-UNSET = _UnsetType()
+UNSET: UnsetType = UnsetType()
 
 
 class WorkspaceRepository(Protocol):
@@ -44,8 +55,8 @@ class RunRepository(Protocol):
     def update_run_feedback(
         self,
         run_id: int,
-        human_final_output: Any = UNSET,
-        outcome_tag: Any = UNSET,
+        human_final_output: Union[str, List[str], None, UnsetType] = UNSET,
+        outcome_tag: Union[str, None, UnsetType] = UNSET,
         *,
         clear_outcome_tag: bool = False,
     ) -> bool: ...

@@ -5,7 +5,7 @@ Routes persistence through SQLite (WAL mode) with automatic one-time migration f
 """
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import dspy
 
@@ -59,6 +59,7 @@ from post_optimizer.openrouter import (
 from post_optimizer.platforms import get_platform_profile
 from post_optimizer.repositories.errors import StorageError
 from post_optimizer.repositories.fs import atomic_write_json
+from post_optimizer.repositories.protocols import UnsetType
 from post_optimizer.shared.settings import get_default_settings
 from post_optimizer.shared.text import is_free_model_id
 from post_optimizer.storage import (
@@ -288,8 +289,8 @@ def delete_voice_profile_records(
 
 def update_run_feedback(
     run_id: int,
-    human_final_output: Any = _UNSET,
-    outcome_tag: Any = _UNSET,
+    human_final_output: Union[str, List[str], None, UnsetType] = _UNSET,
+    outcome_tag: Union[str, None, UnsetType] = _UNSET,
     *,
     clear_outcome_tag: bool = False,
 ) -> bool:

@@ -8,7 +8,7 @@ import dspy
 
 from post_optimizer.helpers import extract_prediction_usage
 from post_optimizer.models import PersonaPreset, RouteRecommendation, TokenUsage
-from post_optimizer.platforms import get_platform_profile
+from post_optimizer.platforms import PLATFORM_ALIASES, get_platform_profile
 
 
 def normalize_platform_id(
@@ -19,13 +19,12 @@ def normalize_platform_id(
     text = str(raw_value or "").strip().strip("`\"'").lower()
     if not text:
         return None
-    alias_map = {"single": "x_single", "thread": "x_thread"}
     candidates = [text]
     for sep in (":", "—", "-", "(", " "):
         if sep in text:
             candidates.append(text.split(sep, 1)[0].strip().strip("`\"'"))
     for cand in candidates:
-        resolved = alias_map.get(cand, cand)
+        resolved = PLATFORM_ALIASES.get(cand, cand)
         if resolved in active_platform_ids:
             return resolved
     for pid in active_platform_ids:

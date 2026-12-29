@@ -164,9 +164,19 @@ def build_parser(
     gl_add.add_argument("--workspace", default=DEFAULT_WORKSPACE_ID)
     gl_add.add_argument("--source", required=True, help="Source term or phrase")
     gl_add.add_argument("--target", required=True, help="Preferred output term")
-    gl_add.add_argument("--variants", default="", help="Comma-separated variants")
-    gl_add.add_argument("--kind", default="prefer_arabic", choices=GLOSSARY_KINDS)
-    gl_add.add_argument("--priority", type=int, default=75)
+    gl_add.add_argument("--variants", default=None, help="Comma-separated variants")
+    gl_add.add_argument(
+        "--kind",
+        default=None,
+        choices=GLOSSARY_KINDS,
+        help="Rule kind (defaults to existing kind on update, or 'prefer_arabic' on insert)",
+    )
+    gl_add.add_argument(
+        "--priority",
+        type=int,
+        default=None,
+        help="Priority 1-100 (defaults to existing priority on update, or 75 on insert)",
+    )
     gl_add.add_argument("--json", action="store_true")
     gl_p.set_defaults(func=h.get("glossary", cmd_glossary))
 

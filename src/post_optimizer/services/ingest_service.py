@@ -50,8 +50,13 @@ def _validate_local_ingest_path(raw_path: str) -> Path:
         if not allowed_roots or not any(
             resolved == root or root in resolved.parents for root in allowed_roots
         ):
+            target_detail = (
+                f"'{p.name}' (resolves to '{resolved}')"
+                if resolved != p.absolute()
+                else f"'{p.name}'"
+            )
             raise IngestError(
-                f"Access denied: '{p.name}' is outside allowed ingest roots ({ALLOWED_INGEST_ROOTS_ENV})."
+                f"Access denied: {target_detail} is outside allowed ingest roots ({ALLOWED_INGEST_ROOTS_ENV})."
             )
     return resolved
 

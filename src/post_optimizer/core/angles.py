@@ -17,7 +17,10 @@ from post_optimizer.constants import (
     TWEET_MAX_LENGTH,
 )
 from post_optimizer.core.evaluator import TweetEvaluatorModule
-from post_optimizer.core.optimizer_contract import outcome_from_pairwise_result
+from post_optimizer.core.optimizer_contract import (
+    PAIRWISE_STRATEGY,
+    outcome_from_pairwise_result,
+)
 from post_optimizer.core.validators import PostValidator, repair_lm_context
 from post_optimizer.helpers import (
     clean_tweet_text,
@@ -489,7 +492,7 @@ class PairwiseTournamentOptimizer:
                 evaluation=None,
                 usage=TokenUsage(),
                 generator_inputs={
-                    "strategy": "pairwise_3_angle_tournament",
+                    "strategy": PAIRWISE_STRATEGY,
                     "platform": self.platform.id,
                     "polish_draft": self.polish_draft,
                     "contenders_count": 0,
@@ -624,7 +627,7 @@ class PairwiseTournamentOptimizer:
             evaluation=final_eval,
             usage=gen_usage + eval_usage,
             generator_inputs={
-                "strategy": "pairwise_3_angle_tournament",
+                "strategy": PAIRWISE_STRATEGY,
                 "platform": self.platform.id,
                 "polish_draft": self.polish_draft,
                 "contenders_count": len(contenders),

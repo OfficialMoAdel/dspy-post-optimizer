@@ -7,14 +7,23 @@ wheel installations work cleanly).
 import os
 from pathlib import Path
 
+
+def _expand(path: Path) -> Path:
+    """Expand `~` without failing at import time when no home directory is resolvable."""
+    try:
+        return path.expanduser()
+    except RuntimeError:
+        return path
+
+
 # src/post_optimizer/config/paths.py -> parents[3] == repository / project root
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
-ENV_FILE = Path(
-    os.environ.get("POST_OPTIMIZER_ENV_FILE") or (PROJECT_ROOT / ".env")
-).expanduser()
-DATA_DIR = Path(
-    os.environ.get("POST_OPTIMIZER_DATA_DIR") or (PROJECT_ROOT / "data")
-).expanduser()
+PROJECT_ROOT: Path = Path(__file__).resolve().parents[3]
+ENV_FILE: Path = _expand(
+    Path(os.environ.get("POST_OPTIMIZER_ENV_FILE") or (PROJECT_ROOT / ".env"))
+)
+DATA_DIR: Path = _expand(
+    Path(os.environ.get("POST_OPTIMIZER_DATA_DIR") or (PROJECT_ROOT / "data"))
+)
 
 DB_FILE = str(DATA_DIR / "post_optimizer.db")
 BACKUP_DIR = str(DATA_DIR / "backups")

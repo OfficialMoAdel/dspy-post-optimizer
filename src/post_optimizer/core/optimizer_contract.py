@@ -13,6 +13,8 @@ from post_optimizer.models import (
     TokenUsage,
 )
 
+PAIRWISE_STRATEGY = "pairwise_3_angle_tournament"
+
 
 class ContentOptimizer(Protocol):
     """Unified optimizer contract implemented by Pairwise, HillClimbing, and SurgicalThread optimizers."""
@@ -31,7 +33,7 @@ class ContentOptimizer(Protocol):
 def outcome_from_pairwise_result(res: PairwiseRunResult) -> OptimizationOutcome:
     """Convert a `PairwiseRunResult` into the unified `OptimizationOutcome` model."""
     is_pairwise = bool(res.candidates) or (
-        (res.generator_inputs or {}).get("strategy") == "pairwise_3_angle_tournament"
+        (res.generator_inputs or {}).get("strategy") == PAIRWISE_STRATEGY
     )
     return OptimizationOutcome(
         best_content=res.best_content,

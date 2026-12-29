@@ -99,10 +99,7 @@ def delete_compiled_voice_profile(
 ) -> bool:
     """Coordinated dual-delete: remove GEPA artifact files from disk and clean SQLite `voice_profiles`."""
     clean_pid = (platform_id or "").strip()
-    if (
-        clean_pid not in PLATFORM_PROFILES
-        and clean_pid not in PLATFORM_ALIASES
-    ):
+    if clean_pid not in PLATFORM_PROFILES and clean_pid not in PLATFORM_ALIASES:
         valid_ids = ", ".join(
             sorted(PLATFORM_PROFILES.keys() | PLATFORM_ALIASES.keys())
         )

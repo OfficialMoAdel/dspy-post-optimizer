@@ -16,25 +16,45 @@ from post_optimizer.models import (
     CascadeOutputRecord,
     OptimizationRecord,
 )
-from post_optimizer.repositories.sqlite.connection import _UNSET, now_str
+from post_optimizer.repositories.protocols import UnsetType
+from post_optimizer.repositories.sqlite.connection import (
+    _UNSET,
+    now_str,
+    safe_json_dict,
+)
 
 logger = logging.getLogger(__name__)
 
 
-def _safe_json_dict(raw: Optional[str], label: str) -> dict[str, Any]:
-    if not raw:
-        return {}
+def _safe_float(value: Any, default: float, label: str) -> float:
+    if value is None:
+        return default
     try:
-        parsed = json.loads(raw)
-    except Exception as exc:
-        logger.warning("Skipping malformed JSON in %s: %s", label, exc)
-        return {}
-    if not isinstance(parsed, dict):
-        logger.warning(
-            "Expected JSON object in %s, got %s", label, type(parsed).__name__
-        )
-        return {}
-    return parsed
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        logger.warning("Skipping non-numeric float in %s: %s", label, exc)
+        return default
+
+
+def _safe_int(value: Any, default: int, label: str) -> int:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        logger.warning("Skipping non-integer value in %s: %s", label, exc)
+        return default
+
+
+def _safe_str_list(value: Any, label: str) -> List[str]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value if item is not None]
+    logger.warning(
+        "Expected JSON array in %s, got %s", label, type(value).__name__
+    )
+    return []
 
 
 def encode_output(value: Optional[Union[str, List[str]]]) -> Optional[str]:
@@ -67,10 +87,10 @@ class SqliteRunRepository:
     @staticmethod
     def row_to_optimization_record(row: sqlite3.Row) -> OptimizationRecord:
         run_id = row["id"]
-        tokens_meta = _safe_json_dict(
+        tokens_meta = safe_json_dict(
             row["tokens_json"], f"runs[{run_id}].tokens_json"
         )
-        models_meta = _safe_json_dict(
+        models_meta = safe_json_dict(
             row["models_json"], f"runs[{run_id}].models_json"
         )
         ai_best = decode_output(row["ai_best_output"])
@@ -89,14 +109,24 @@ class SqliteRunRepository:
             best_output=ai_best if ai_best is not None else "",
             human_final_output=human_final,
             outcome_tag=row["outcome_tag"],
-            best_score=float(models_meta.get("best_score", 0.0)),
-            iterations_run=int(models_meta.get("iterations_run", 1)),
-            generator_model=str(models_meta.get("generator_model", "")),
-            evaluator_model=str(models_meta.get("evaluator_model", "")),
-            categories=list(models_meta.get("categories", [])),
-            total_tokens=int(tokens_meta.get("total_tokens", 0)),
-            cost_usd=float(row["cost_usd"] or 0.0),
-            adapter_used=str(models_meta.get("adapter_used", DEFAULT_ADAPTER)),
+            best_score=_safe_float(
+                models_meta.get("best_score"), 0.0, f"runs[{run_id}].best_score"
+            ),
+            iterations_run=_safe_int(
+                models_meta.get("iterations_run"), 1, f"runs[{run_id}].iterations_run"
+            ),
+            generator_model=str(models_meta.get("generator_model") or ""),
+            evaluator_model=str(models_meta.get("evaluator_model") or ""),
+            categories=_safe_str_list(
+                models_meta.get("categories"), f"runs[{run_id}].categories"
+            ),
+            total_tokens=_safe_int(
+                tokens_meta.get("total_tokens"), 0, f"runs[{run_id}].total_tokens"
+            ),
+            cost_usd=_safe_float(
+                row["cost_usd"], 0.0, f"runs[{run_id}].cost_usd"
+            ),
+            adapter_used=str(models_meta.get("adapter_used") or DEFAULT_ADAPTER),
             used_compiled_voice=bool(models_meta.get("used_compiled_voice", False)),
         )
 
@@ -162,21 +192,21 @@ class SqliteRunRepository:
     def update_run_feedback(
         self,
         run_id: int,
-        human_final_output: Any = _UNSET,
-        outcome_tag: Any = _UNSET,
+        human_final_output: Union[str, List[str], None, UnsetType] = _UNSET,
+        outcome_tag: Union[str, None, UnsetType] = _UNSET,
         *,
         clear_outcome_tag: bool = False,
     ) -> bool:
         set_clauses: List[str] = []
         params: List[Any] = []
 
-        if human_final_output is not _UNSET:
+        if not isinstance(human_final_output, UnsetType):
             if human_final_output is not None:
                 set_clauses.append("human_final_output = ?")
                 params.append(encode_output(human_final_output))
         if clear_outcome_tag:
             set_clauses.append("outcome_tag = NULL")
-        elif outcome_tag is not _UNSET:
+        elif not isinstance(outcome_tag, UnsetType):
             set_clauses.append("outcome_tag = ?")
             params.append(outcome_tag)
 

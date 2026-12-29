@@ -13,7 +13,7 @@ from post_optimizer.models import (
     CascadeOutputRecord,
     OptimizationRecord,
 )
-from post_optimizer.repositories.protocols import UNSET, _UnsetType
+from post_optimizer.repositories.protocols import UNSET, UnsetType
 from post_optimizer.services.workspaces import resolve_container
 
 
@@ -37,8 +37,8 @@ def sync_runs(
 
 def update_run_feedback(
     run_id: int,
-    human_final_output: Union[str, List[str], None, _UnsetType] = UNSET,
-    outcome_tag: Union[str, None, _UnsetType] = UNSET,
+    human_final_output: Union[str, List[str], None, UnsetType] = UNSET,
+    outcome_tag: Union[str, None, UnsetType] = UNSET,
     *,
     clear_outcome_tag: bool = False,
     container: Optional[AppContainer] = None,

@@ -342,8 +342,8 @@ def add_glossary_entry(
     *,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
     variants: Optional[Sequence[str]] = None,
-    kind: str = "prefer_arabic",
-    priority: int = 75,
+    kind: Optional[str] = None,
+    priority: Optional[int] = None,
     container: Optional[AppContainer] = None,
 ) -> GlossaryEntry:
     c = resolve_container(container)
@@ -352,20 +352,24 @@ def add_glossary_entry(
     clean_target = (target or "").strip()
     if not clean_source or not clean_target:
         raise ValueError("Both 'source' and 'target' are required for a glossary entry.")
-    clean_kind = kind if kind in GLOSSARY_KINDS else "prefer_arabic"
     clean_variants = [str(v).strip() for v in (variants or []) if str(v).strip()]
     norm_source = normalize_phrase_key(clean_source)
-    existing = next(
-        (
-            item
-            for item in c.knowledge.list_glossary(ws.id)
-            if normalize_phrase_key(item.source) == norm_source
-        ),
-        None,
-    )
-    if existing is not None and variants is None:
-        clean_variants = list(existing.variants)
-    return c.knowledge.upsert_glossary_entry(
+    matches = [
+        item
+        for item in c.knowledge.list_glossary(ws.id)
+        if normalize_phrase_key(item.source) == norm_source
+    ]
+    existing = matches[0] if matches else None
+    if existing is not None:
+        if variants is None:
+            clean_variants = list(existing.variants)
+        resolved_kind = kind if kind is not None else existing.kind
+        resolved_priority = priority if priority is not None else existing.priority
+    else:
+        resolved_kind = kind if kind is not None else "prefer_arabic"
+        resolved_priority = priority if priority is not None else 75
+    clean_kind = resolved_kind if resolved_kind in GLOSSARY_KINDS else "prefer_arabic"
+    saved = c.knowledge.upsert_glossary_entry(
         GlossaryEntry(
             id=existing.id if existing is not None else None,
             workspace_id=ws.id,
@@ -373,9 +377,13 @@ def add_glossary_entry(
             target=clean_target,
             variants=clean_variants,
             kind=clean_kind,  # type: ignore[arg-type]
-            priority=max(1, min(100, int(priority))),
+            priority=max(1, min(100, int(resolved_priority))),
         )
     )
+    for dup in matches[1:]:
+        if dup.id is not None and dup.id != saved.id:
+            c.knowledge.delete_glossary_entry(dup.id)
+    return saved
 
 
 def upsert_glossary_entry(

@@ -7,7 +7,14 @@ from typing import Callable, ContextManager, List
 from post_optimizer.constants import DEFAULT_WORKSPACE_ID
 from post_optimizer.models import FactVaultEntry, GlossaryEntry
 from post_optimizer.repositories.errors import StorageError
-from post_optimizer.repositories.sqlite.connection import now_str
+from post_optimizer.repositories.sqlite.connection import now_str, safe_json_loads
+
+
+def _safe_json_str_list(raw: str | None, label: str) -> List[str]:
+    parsed = safe_json_loads(raw, [], label)
+    if not isinstance(parsed, list):
+        return []
+    return [str(x) for x in parsed if x is not None]
 
 
 class SqliteKnowledgeRepository:
@@ -28,7 +35,10 @@ class SqliteKnowledgeRepository:
                 workspace_id=row["workspace_id"],
                 category=row["category"],
                 content=row["content"],
-                banned_phrases=json.loads(row["banned_phrases_json"] or "[]"),
+                banned_phrases=_safe_json_str_list(
+                    row["banned_phrases_json"],
+                    f"fact_vault[{row['id']}].banned_phrases_json",
+                ),
                 updated_at=row["updated_at"],
             )
             for row in rows
@@ -94,7 +104,10 @@ class SqliteKnowledgeRepository:
                 workspace_id=row["workspace_id"],
                 source=row["source"],
                 target=row["target"],
-                variants=json.loads(row["variants_json"] or "[]"),
+                variants=_safe_json_str_list(
+                    row["variants_json"],
+                    f"glossary_entries[{row['id']}].variants_json",
+                ),
                 kind=row["kind"],
                 priority=int(row["priority"] or 70),
                 updated_at=row["updated_at"],

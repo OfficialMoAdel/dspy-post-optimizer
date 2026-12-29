@@ -131,8 +131,8 @@ def add_glossary_entry_payload(
     target: str,
     workspace_id: str = DEFAULT_WORKSPACE_ID,
     variants: Optional[Sequence[str]] = None,
-    kind: str = "prefer_arabic",
-    priority: int = 75,
+    kind: Optional[str] = None,
+    priority: Optional[int] = None,
 ) -> Dict[str, Any]:
     saved = add_glossary_entry(
         source=source,

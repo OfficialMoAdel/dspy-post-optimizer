@@ -15,9 +15,19 @@ from post_optimizer.models import RegisterPack
 from post_optimizer.shared.text import phrase_pattern
 
 
-@functools.lru_cache(maxsize=64)
+@functools.lru_cache(maxsize=16)
 def _combined_phrase_regex(phrases: Tuple[str, ...]) -> re.Pattern[str]:
-    sub_patterns = [phrase_pattern(p).pattern for p in phrases]
+    deduped: List[str] = []
+    seen: set[str] = set()
+    for raw in phrases:
+        cleaned = str(raw or "").strip()
+        if cleaned and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            deduped.append(cleaned)
+    if not deduped:
+        return re.compile(r"(?!)")
+    deduped.sort(key=len, reverse=True)
+    sub_patterns = [phrase_pattern(p).pattern for p in deduped]
     return re.compile("|".join(f"(?:{pat})" for pat in sub_patterns), re.IGNORECASE)
 
 

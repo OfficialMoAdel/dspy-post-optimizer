@@ -45,9 +45,13 @@ from post_optimizer.services.voice import (
     upsert_voice_profile_record,
 )
 from post_optimizer.shared.text import parse_style_examples_text
-from post_optimizer.ui.optimization_manager import OptimizationManager
+from post_optimizer.ui.optimization_manager import (
+    OptimizationManager,
+    stopped_by_user_message,
+)
 from post_optimizer.ui.runtime_config import StudioRuntimeConfig, UiRuntimeDeps
 from post_optimizer.ui.session_state_manager import SessionStateManager
+from post_optimizer.ui.state.run_state import RunStateController
 from post_optimizer.ui.tabs.cascade import render_cascade_tab
 from post_optimizer.ui.tabs.ingest import render_ingest_section
 from post_optimizer.ui.views.history import (
@@ -365,13 +369,12 @@ def render_composer_tab(
             token_usage=st.session_state.run_token_usage,
         )
 
+    RunStateController(st.session_state).acknowledge_stop()
+
     def _request_stop() -> None:
-        st.session_state.stop_requested = True
-        st.session_state.optimization_running = False
-        if not st.session_state.get("completion_message"):
-            st.session_state.completion_message = (
-                f"⏹ **{active_platform.short_label} Optimization stopped by user.**"
-            )
+        RunStateController(st.session_state).request_stop(
+            stopped_by_user_message(active_platform)
+        )
 
     if st.session_state.optimization_running:
         st.button(

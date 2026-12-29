@@ -2,7 +2,7 @@
 
 
 import html
-from typing import List, Optional
+from typing import List, Optional, TypedDict
 
 import streamlit as st
 
@@ -34,6 +34,15 @@ from post_optimizer.shared.text import (
 )
 
 
+class _GlossaryPrefill(TypedDict, total=False):
+    id: Optional[int]
+    source: str
+    target: str
+    variants: str
+    kind: str
+    priority: int
+
+
 def render_fact_vault_tab(
     workspace: Workspace,
     facts: List[FactVaultEntry],
@@ -56,15 +65,32 @@ def render_fact_vault_tab(
         st.session_state[f"gl_source_{workspace.id}"] = ""
         st.session_state[f"gl_target_{workspace.id}"] = ""
         st.session_state[f"gl_variants_{workspace.id}"] = ""
+        st.session_state[f"gl_kind_{workspace.id}"] = GLOSSARY_KINDS[0]
+        st.session_state[f"gl_priority_{workspace.id}"] = 80
         st.session_state.pop(f"_editing_gl_id_{workspace.id}", None)
     prefill_gl = st.session_state.pop(f"_prefill_gl_form_{workspace.id}", None)
     if isinstance(prefill_gl, dict):
-        st.session_state[f"gl_source_{workspace.id}"] = prefill_gl["source"]
-        st.session_state[f"gl_target_{workspace.id}"] = prefill_gl["target"]
-        st.session_state[f"gl_variants_{workspace.id}"] = prefill_gl["variants"]
-        st.session_state[f"gl_kind_{workspace.id}"] = prefill_gl["kind"]
-        st.session_state[f"gl_priority_{workspace.id}"] = prefill_gl["priority"]
-        st.session_state[f"_editing_gl_id_{workspace.id}"] = prefill_gl["id"]
+        st.session_state[f"gl_source_{workspace.id}"] = str(
+            prefill_gl.get("source") or ""
+        )
+        st.session_state[f"gl_target_{workspace.id}"] = str(
+            prefill_gl.get("target") or ""
+        )
+        st.session_state[f"gl_variants_{workspace.id}"] = str(
+            prefill_gl.get("variants") or ""
+        )
+        prefill_kind = str(prefill_gl.get("kind") or GLOSSARY_KINDS[0])
+        st.session_state[f"gl_kind_{workspace.id}"] = (
+            prefill_kind if prefill_kind in GLOSSARY_KINDS else GLOSSARY_KINDS[0]
+        )
+        try:
+            prefill_priority = int(prefill_gl.get("priority", 80))
+        except (TypeError, ValueError):
+            prefill_priority = 80
+        st.session_state[f"gl_priority_{workspace.id}"] = max(
+            1, min(100, prefill_priority)
+        )
+        st.session_state[f"_editing_gl_id_{workspace.id}"] = prefill_gl.get("id")
 
     all_banned: List[str] = []
     seen_banned: set[str] = set()
@@ -187,9 +213,26 @@ def render_fact_vault_tab(
         f"**{len(merged_glossary)}** total merged rules (top 5 matching terms injected conditionally per post){pack_note}."
     )
 
+    editing_id = st.session_state.get(f"_editing_gl_id_{workspace.id}")
+    editing_match = (
+        next((item for item in ws_glossary if item.id == editing_id), None)
+        if editing_id is not None
+        else None
+    )
+    if editing_id is not None and editing_match is None:
+        st.session_state.pop(f"_editing_gl_id_{workspace.id}", None)
+        editing_id = None
+
     g_form, g_list = st.columns([1.2, 1.8])
     with g_form:
-        st.markdown("#### Add preferred term rule")
+        if editing_match is not None:
+            safe_editing_src = editing_match.source.replace("`", "'")
+            st.markdown(f"#### Edit glossary term — `{safe_editing_src}`")
+            st.caption(
+                "Editing existing rule. Click Cancel Edit to exit edit mode and add a new term."
+            )
+        else:
+            st.markdown("#### Add preferred term rule")
         g_source = st.text_input(
             "Source term / phrase",
             placeholder="e.g., docker compose, recommend, order",
@@ -220,15 +263,33 @@ def render_fact_vault_tab(
                 key=f"gl_priority_{workspace.id}",
             )
         )
-        if st.button(
-            "Save Glossary Term",
-            key=f"gl_save_btn_{workspace.id}",
-            width="stretch",
-        ):
+        if editing_match is not None:
+            btn_save_col, btn_cancel_col = st.columns([2, 1])
+            with btn_save_col:
+                save_gl_clicked = st.button(
+                    "Update Glossary Term",
+                    key=f"gl_save_btn_{workspace.id}",
+                    width="stretch",
+                )
+            with btn_cancel_col:
+                if st.button(
+                    "Cancel Edit",
+                    key=f"gl_cancel_edit_btn_{workspace.id}",
+                    width="stretch",
+                ):
+                    st.session_state[f"_clear_gl_form_{workspace.id}"] = True
+                    st.rerun()
+        else:
+            save_gl_clicked = st.button(
+                "Save Glossary Term",
+                key=f"gl_save_btn_{workspace.id}",
+                width="stretch",
+            )
+
+        if save_gl_clicked:
             clean_src = g_source.strip()
             clean_tgt = g_target.strip()
             if clean_src and clean_tgt:
-                editing_id = st.session_state.get(f"_editing_gl_id_{workspace.id}")
                 norm_src = normalize_phrase_key(clean_src)
                 norm_match = next(
                     (
@@ -238,33 +299,40 @@ def render_fact_vault_tab(
                     ),
                     None,
                 )
-                editing_match = (
-                    next((item for item in ws_glossary if item.id == editing_id), None)
-                    if editing_id is not None
-                    else None
-                )
-                existing_gl = norm_match or editing_match
-                parsed_variants = parse_banned_phrases_text(g_variants_raw)
                 if (
-                    existing_gl is not None
-                    and editing_id != existing_gl.id
-                    and not g_variants_raw.strip()
+                    editing_match is not None
+                    and norm_match is not None
+                    and norm_match.id != editing_match.id
                 ):
-                    parsed_variants = list(existing_gl.variants)
-                upsert_glossary_entry(
-                    GlossaryEntry(
-                        id=existing_gl.id if existing_gl is not None else None,
-                        workspace_id=workspace.id,
-                        source=clean_src,
-                        target=clean_tgt,
-                        variants=parsed_variants,
-                        kind=g_kind,  # type: ignore[arg-type]
-                        priority=g_priority,
+                    st.warning(
+                        f"A glossary rule for '{norm_match.source}' already exists. "
+                        "Delete or edit that rule directly, or click Cancel Edit first."
                     )
-                )
-                st.session_state.glossary_entries = list_glossary(workspace.id)
-                st.session_state[f"_clear_gl_form_{workspace.id}"] = True
-                st.rerun()
+                else:
+                    existing_gl = (
+                        editing_match if editing_match is not None else norm_match
+                    )
+                    parsed_variants = parse_banned_phrases_text(g_variants_raw)
+                    if (
+                        existing_gl is not None
+                        and editing_match is None
+                        and not g_variants_raw.strip()
+                    ):
+                        parsed_variants = list(existing_gl.variants)
+                    upsert_glossary_entry(
+                        GlossaryEntry(
+                            id=existing_gl.id if existing_gl is not None else None,
+                            workspace_id=workspace.id,
+                            source=clean_src,
+                            target=clean_tgt,
+                            variants=parsed_variants,
+                            kind=g_kind,  # type: ignore[arg-type]
+                            priority=g_priority,
+                        )
+                    )
+                    st.session_state.glossary_entries = list_glossary(workspace.id)
+                    st.session_state[f"_clear_gl_form_{workspace.id}"] = True
+                    st.rerun()
             else:
                 st.warning("Enter both source and target terms before saving.")
 
@@ -292,7 +360,7 @@ def render_fact_vault_tab(
                             key=f"gl_edit_{workspace.id}_{item.id}",
                             help="Edit glossary term",
                         ):
-                            st.session_state[f"_prefill_gl_form_{workspace.id}"] = {
+                            prefill_payload: _GlossaryPrefill = {
                                 "id": item.id,
                                 "source": item.source,
                                 "target": item.target,
@@ -300,6 +368,9 @@ def render_fact_vault_tab(
                                 "kind": item.kind,
                                 "priority": item.priority,
                             }
+                            st.session_state[f"_prefill_gl_form_{workspace.id}"] = (
+                                prefill_payload
+                            )
                             st.rerun()
                     with c_del:
                         if item.id is not None and st.button(
@@ -309,6 +380,7 @@ def render_fact_vault_tab(
                         ):
                             if st.session_state.get(f"_editing_gl_id_{workspace.id}") == item.id:
                                 st.session_state.pop(f"_editing_gl_id_{workspace.id}", None)
+                                st.session_state[f"_clear_gl_form_{workspace.id}"] = True
                             delete_glossary_entry(item.id)
                             st.session_state.glossary_entries = list_glossary(
                                 workspace.id

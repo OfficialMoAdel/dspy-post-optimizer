@@ -190,6 +190,7 @@ def enrich_ingest_with_lm(
 ) -> IngestResult:
     """Enrich an `IngestResult` with LLM-extracted summary and facts while keeping deterministic fallback."""
     mod = extractor or FactExtractorModule()
+    pre_usage = getattr(mod, "last_usage", None)
     snap = snapshot_lm_history(lm)
     ctx = (
         dspy.context(lm=lm, adapter=adapter, track_usage=True)
@@ -200,10 +201,11 @@ def enrich_ingest_with_lm(
         with ctx:
             brief, llm_facts = mod(title=result.title, source_text=result.raw_text)
     except Exception as exc:
+        post_usage = getattr(mod, "last_usage", None)
         failed_usage = collect_lm_history_usage(
             snap,
             lm,
-            fallback_usage=getattr(mod, "last_usage", None),
+            fallback_usage=post_usage if post_usage is not pre_usage else None,
             pricing_map=pricing_map,
         )
         return result.model_copy(
@@ -215,8 +217,12 @@ def enrich_ingest_with_lm(
                 "usage": result.usage + failed_usage,
             }
         )
+    post_usage = getattr(mod, "last_usage", None)
     usage = collect_lm_history_usage(
-        snap, lm, fallback_usage=mod.last_usage, pricing_map=pricing_map
+        snap,
+        lm,
+        fallback_usage=post_usage if post_usage is not pre_usage else None,
+        pricing_map=pricing_map,
     )
     return result.model_copy(
         update={

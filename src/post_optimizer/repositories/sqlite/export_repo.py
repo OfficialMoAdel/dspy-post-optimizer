@@ -3,23 +3,17 @@
 import json
 import logging
 import sqlite3
-from typing import Any, Callable, ContextManager, Dict, Optional
+from typing import Any, Callable, ContextManager, Dict
 
-from post_optimizer.repositories.sqlite.connection import SCHEMA_VERSION, now_str
+from post_optimizer.repositories.sqlite.connection import (
+    SCHEMA_VERSION,
+    now_str,
+    safe_json_loads,
+)
 from post_optimizer.repositories.sqlite.run_repo import SqliteRunRepository, decode_output
 
 logger = logging.getLogger(__name__)
-
-
-def _safe_json_loads(raw: Optional[str], default: Any, label: str) -> Any:
-    """Parse a JSON cell defensively so one corrupt legacy row never aborts portable export."""
-    if raw is None or raw == "":
-        return default
-    try:
-        return json.loads(raw)
-    except Exception as exc:
-        logger.warning("Skipping malformed JSON in %s during export: %s", label, exc)
-        return default
+_safe_json_loads = safe_json_loads
 
 
 class SqliteExportRepository:
@@ -133,7 +127,7 @@ class SqliteExportRepository:
             for r in settings_rows:
                 try:
                     settings[r["key"]] = json.loads(r["value_json"])
-                except Exception as exc:
+                except (json.JSONDecodeError, TypeError) as exc:
                     logger.warning(
                         "Skipping malformed JSON in app_settings[%s] during export: %s",
                         r["key"],

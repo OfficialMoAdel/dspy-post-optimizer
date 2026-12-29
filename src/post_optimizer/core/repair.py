@@ -3,7 +3,7 @@ Shared single-post and multi-part repair helpers for DSPy draft modules
 (`CascadeRepurposerModule` and `MultiAngleCampaignGeneratorModule`).
 """
 
-from typing import Any, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import dspy
 
@@ -21,6 +21,19 @@ from post_optimizer.models import (
     TokenUsage,
     ValidationResult,
 )
+
+
+def _collect_repair_usage(
+    snap: Optional[Dict[int, int]],
+    active_lm: Any,
+    extracted_usage: TokenUsage,
+) -> TokenUsage:
+    """Prefer isolated LM history accounting (cost + cached calls) with prediction fallback."""
+    if snap is not None and active_lm is not None:
+        return collect_lm_history_usage(
+            snap, active_lm, fallback_usage=extracted_usage
+        )
+    return extracted_usage
 
 
 def _invoke_repair(
@@ -84,15 +97,14 @@ def repair_single_draft(
             warmth_level=warmth_level,
             language=language,
         )
-        return text, visual, validation, usage_delta
+        return (
+            text,
+            visual,
+            validation,
+            _collect_repair_usage(snap, active_lm, usage_delta),
+        )
     except Exception as exc:
-        if (
-            active_lm is not None
-            and snap is not None
-            and usage_delta.total_tokens == 0
-            and usage_delta.calls == 0
-        ):
-            usage_delta = collect_lm_history_usage(snap, active_lm)
+        usage_delta = _collect_repair_usage(snap, active_lm, usage_delta)
         return (
             "",
             "",
@@ -146,15 +158,14 @@ def repair_multi_draft(
             warmth_level=warmth_level,
             language=language,
         )
-        return parts, visual, validation, usage_delta
+        return (
+            parts,
+            visual,
+            validation,
+            _collect_repair_usage(snap, active_lm, usage_delta),
+        )
     except Exception as exc:
-        if (
-            active_lm is not None
-            and snap is not None
-            and usage_delta.total_tokens == 0
-            and usage_delta.calls == 0
-        ):
-            usage_delta = collect_lm_history_usage(snap, active_lm)
+        usage_delta = _collect_repair_usage(snap, active_lm, usage_delta)
         return (
             [],
             "",

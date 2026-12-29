@@ -49,3 +49,18 @@ class RunStateController:
         self._state["last_error"] = ""
         self._state["completion_message"] = ""
         self._state["pairwise_matchups"] = []
+        self._state["stop_requested"] = False
+
+    def request_stop(self, completion_message: str = "") -> None:
+        """Record a user stop request, halt active execution, and set a fallback stop banner."""
+        self._state["stop_requested"] = True
+        self._state["optimization_running"] = False
+        if completion_message and not self._state.get("completion_message"):
+            self._state["completion_message"] = completion_message
+
+    def acknowledge_stop(self) -> None:
+        """Clear a lingering stop flag once the optimization run is no longer active."""
+        if not self._state.get("optimization_running", False) and self._state.get(
+            "stop_requested", False
+        ):
+            self._state["stop_requested"] = False

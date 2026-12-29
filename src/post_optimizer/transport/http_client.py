@@ -5,6 +5,7 @@ and hop-validated redirect following.
 """
 
 import ipaddress
+import logging
 import os
 import socket
 import sys
@@ -20,7 +21,37 @@ from urllib3.util import connection as urllib3_connection
 
 from post_optimizer.constants import INGEST_MAX_BYTES, INGEST_TIMEOUT_SEC
 
+logger = logging.getLogger(__name__)
+
 USER_AGENT = "ContentStudioBot/1.0"
+_INGEST_ALLOW_PROXY_ENV = "POST_OPTIMIZER_INGEST_ALLOW_PROXY"
+_PROXY_ENV_KEYS = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+)
+
+
+def _allow_ingest_proxy() -> bool:
+    return (
+        os.environ.get(_INGEST_ALLOW_PROXY_ENV, "").strip().lower()
+        in ("1", "true", "yes")
+    )
+
+
+def _has_env_proxy() -> bool:
+    return any((os.environ.get(key) or "").strip() for key in _PROXY_ENV_KEYS)
+
+
+def _resolve_env_ca_bundle() -> Optional[str]:
+    for key in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+        val = (os.environ.get(key) or "").strip()
+        if val:
+            return val
+    return None
 
 _BLOCKED_HOSTNAMES = {
     "localhost",
@@ -285,11 +316,32 @@ def safe_http_get(
     resolver: Optional[Callable[..., Any]] = None,
     user_agent: str = USER_AGENT,
 ) -> Tuple[int, str, Dict[str, str]]:
-    """Fetch a public URL safely with SSRF checks, IP-pinned DNS defense, hop-validated redirects, and bounded streaming."""
+    """
+    Fetch a public URL safely with SSRF checks, IP-pinned DNS defense, hop-validated redirects,
+    and bounded streaming.
+
+    By default, `requests.Session.trust_env` is disabled so ambient `HTTP(S)_PROXY` and `.netrc`
+    entries cannot bypass SSRF IP pinning, while custom TLS trust roots from `REQUESTS_CA_BUNDLE`
+    or `CURL_CA_BUNDLE` are still honored explicitly via `session.verify`.
+
+    Setting `POST_OPTIMIZER_INGEST_ALLOW_PROXY=1|true|yes` re-enables `trust_env=True` for
+    corporate proxy environments. Note that when an env proxy is active, `requests` routes via
+    `urllib3.ProxyManager` (bypassing `_PinnedIPHTTPAdapter`) and the proxy re-resolves target
+    hostnames, making local DNS validation advisory only and weakening DNS-rebinding TOCTOU defense.
+    """
     current_url, current_ips = _validate_and_resolve_public_url(url, resolver=resolver)
     req_headers = {"User-Agent": user_agent}
     if headers:
         req_headers.update(headers)
+
+    allow_proxy = _allow_ingest_proxy()
+    env_ca_bundle = None if allow_proxy else _resolve_env_ca_bundle()
+    if http_get is None and allow_proxy and _has_env_proxy():
+        logger.warning(
+            "%s is enabled with an environment proxy configured; outbound ingest "
+            "requests will route through the proxy and bypass IP-pinned DNS-rebinding defense.",
+            _INGEST_ALLOW_PROXY_ENV,
+        )
 
     resp: Any = None
     active_session: Optional[requests.Session] = None
@@ -312,13 +364,9 @@ def safe_http_get(
                     )
                 else:
                     active_session = requests.Session()
-                    allow_proxy = (
-                        os.environ.get("POST_OPTIMIZER_INGEST_ALLOW_PROXY", "")
-                        .strip()
-                        .lower()
-                        in ("1", "true", "yes")
-                    )
                     active_session.trust_env = allow_proxy
+                    if env_ca_bundle is not None:
+                        active_session.verify = env_ca_bundle
                     adapter = _PinnedIPHTTPAdapter(current_ips)
                     active_session.mount("http://", adapter)
                     active_session.mount("https://", adapter)
